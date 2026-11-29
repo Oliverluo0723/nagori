@@ -33,6 +33,19 @@ export const DEFAULT_CANVAS: CanvasStyle = {
   signature: 'nagori',
 };
 
+/**
+ * 滿版（橫式螢幕牆）：不用替 IG 介面留安全區，四周一圈細邊、格子之間細縫，
+ * 底下留一條細的狀態列。1920×1080 時是 24 px 邊、15 px 縫、81 px 狀態列。
+ */
+export const WALL_CANVAS: CanvasStyle = {
+  padX: 0.0125,
+  padTop: 0.022,
+  padBottom: 0.075,
+  gap: 0.008,
+  footer: true,
+  signature: 'nagori',
+};
+
 /** 格子區與格距（px）。沒有 canvas 設定就是整張、零間距。 */
 export function contentBox(
   composition: Composition,
@@ -153,8 +166,9 @@ export function renderFrame(opts: RenderFrameOptions): void {
     if (video && !video.lookOnTop) continue;
     const look = looks[cell.lookId];
     if (!look) throw new Error(`unknown look: ${cell.lookId}`);
-    // 最小字級以 1080 寬的輸出為準；預覽較小時等比縮，預覽與輸出看起來一樣
-    const layout = frameLayout(rect.w, rect.h, withTitle, target.w / 1080);
+    // 最小字級以短邊 1080 的輸出為準（直式 1080×1920、滿版 1920×1080 同一把尺）；
+    // 預覽較小時等比縮，預覽與輸出看起來一樣
+    const layout = frameLayout(rect.w, rect.h, withTitle, Math.min(target.w, target.h) / 1080);
     const { plot } = layout;
     // look 只看得到繪圖框：它的 w/h 就是框的大小，標籤改由外框畫
     const surface = surfaces.get(cell.id, plot.w, plot.h);
@@ -194,6 +208,7 @@ export function renderFrame(opts: RenderFrameOptions): void {
       w: target.w,
       h: target.h - top,
       canvasW: target.w,
+      canvasH: target.h,
       padX: box.x,
       theme,
       t,

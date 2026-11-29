@@ -26,13 +26,17 @@ export interface Preview {
    * null：停迴圈，回到讀 audio 和 setReadings 給的讀數。
    */
   setLive(source: LiveSource | null): void;
+  /** 改畫布的像素數（顯示大小由外框的 CSS 決定）。一樣大就什麼都不做。 */
+  resize(width: number, height: number): void;
   destroy(): void;
 }
 
 export interface PreviewOptions {
   host: HTMLElement;
   audio: HTMLAudioElement;
+  /** 一開始的像素數；之後用 resize 改 */
   width: number;
+  height: number;
   /** 音檔播到底時呼叫；迴圈已經停了。 */
   onEnded?: () => void;
 }
@@ -48,17 +52,20 @@ function recordFrameMs(ms: number): void {
 
 /**
  * 預覽：播放器報告時間，畫面查 Readings 畫對應那一幀。
- * 跟輸出走同一個 renderFrame，只是尺寸較小。
+ * 跟輸出走同一個 renderFrame，只是尺寸跟著畫面上顯示的大小。
  */
 export function createPreview(opts: PreviewOptions): Preview {
-  const { host, audio, width, onEnded } = opts;
-  const height = Math.round((width * 16) / 9);
+  const { host, audio, onEnded } = opts;
+  let width = Math.max(1, Math.round(opts.width));
+  let height = Math.max(1, Math.round(opts.height));
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
-  canvas.style.width = `${width}px`;
-  canvas.style.height = `${height}px`;
+  // 顯示大小跟著外框；像素數由 resize 決定
+  canvas.style.display = 'block';
+  canvas.style.width = '100%';
+  canvas.style.height = '100%';
   host.appendChild(canvas);
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('2d context unavailable');
@@ -167,6 +174,17 @@ export function createPreview(opts: PreviewOptions): Preview {
       stopLoop();
       if (live) loop();
       else drawFrame();
+    },
+    resize(w, h) {
+      const nw = Math.max(1, Math.round(w));
+      const nh = Math.max(1, Math.round(h));
+      if (nw === width && nh === height) return;
+      width = nw;
+      height = nh;
+      // 設 canvas 尺寸會清空畫面：馬上補畫一幀。各格的 p5.Graphics 由 surfaces 看到尺寸變了自己重建
+      canvas.width = nw;
+      canvas.height = nh;
+      drawFrame();
     },
     destroy() {
       stopLoop();

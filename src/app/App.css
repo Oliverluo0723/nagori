@@ -279,6 +279,7 @@ kbd {
 
 /* ---------- 舞台 ---------- */
 .stage {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -298,9 +299,7 @@ kbd {
 }
 
 .canvas-host {
-  height: 100%;
-  max-width: 100%;
-  aspect-ratio: 9 / 16;
+  flex: none;
   border-radius: 10px;
   overflow: hidden;
   background: #000;
@@ -309,7 +308,7 @@ kbd {
     0 20px 60px rgb(0 0 0 / 0.6);
 }
 
-/* 畫布只縮放顯示，解析度不變（App 建好 preview 後把 inline 尺寸改成 100%） */
+/* 大小由 App 量外框後用 inline style 給（fitCanvas）；畫布填滿它，像素數跟著顯示大小 */
 .canvas-host {
   position: relative;
 }
@@ -773,6 +772,11 @@ kbd {
   margin-bottom: 4px;
 }
 
+/* 直式／滿版切換：緊接在模式切換下面 */
+.format-switch {
+  margin-top: -12px;
+}
+
 /* 彈奏模式：播放列換成節奏開關＋一行鍵位提示 */
 .transport.live-hint {
   justify-content: center;
@@ -782,4 +786,73 @@ kbd {
   font-size: 12px;
   letter-spacing: 0.04em;
   white-space: pre;
+}
+
+/* ---------- 全螢幕 ---------- */
+.present-btn,
+.present-exit {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 2;
+  background: var(--raised);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  padding: 5px 9px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.present-btn:hover,
+.present-exit:hover {
+  border-color: var(--muted);
+}
+
+.present-exit {
+  background: rgb(17 17 17 / 0.7);
+  backdrop-filter: blur(6px);
+  transition: opacity 0.3s;
+}
+
+/* 兩欄和播放列收起來，舞台佔滿整個視窗；畫布大小仍由 fitCanvas 算 */
+.app.presenting {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.app.presenting .panel,
+.app.presenting .transport {
+  display: none;
+}
+
+.app.presenting .stage {
+  padding: 0;
+  gap: 0;
+  background: #000;
+}
+
+.app.presenting .canvas-host {
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.app.presenting .cell-hit {
+  transition: border-color 0.3s;
+}
+
+/* 滑鼠停一陣子：游標、離開鈕、選格的橘框一起淡掉；一動就回來 */
+.app.presenting.idle,
+.app.presenting.idle .cell-hit,
+.app.presenting.idle .divider {
+  cursor: none;
+}
+
+.app.presenting.idle .present-exit {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.app.presenting.idle .cell-hit,
+.app.presenting.idle .cell-hit.on {
+  border-color: transparent;
 }

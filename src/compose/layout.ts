@@ -1,4 +1,4 @@
-import type { Cell, LayoutNode, Split, VideoLayer } from './types';
+import type { Cell, FormatId, LayoutNode, Split, VideoLayer } from './types';
 
 /**
  * 切格樹的編輯操作。全部是純函式：回傳新樹，不改舊樹。
@@ -158,17 +158,30 @@ const split = (
   b: LayoutNode,
 ): Split => ({ kind: 'split', id, direction, ratio, a, b });
 
-/** 內建版型：照參考 Reel 的切法起手，之後再自由切。 */
-export const PRESETS: { id: string; name: string; build: () => LayoutNode }[] = [
-  { id: 'one', name: '一格', build: () => cell('c1', 'rings') },
+export interface Preset {
+  id: string;
+  name: string;
+  /** 屬於哪種畫面 */
+  format: FormatId;
+  build: () => LayoutNode;
+}
+
+/**
+ * 內建版型：直式照參考 Reel 的切法起手，之後再自由切。
+ * 滿版（wall-*）是螢幕牆的切法，格子照閱讀順序編號。
+ */
+export const PRESETS: Preset[] = [
+  { id: 'one', name: '一格', format: 'reel', build: () => cell('c1', 'rings') },
   {
     id: 'stack',
     name: '上下',
+    format: 'reel',
     build: () => split('s1', 'column', 0.5, cell('c1', 'rings'), cell('c2', 'strata')),
   },
   {
     id: 'quad',
     name: '四格',
+    format: 'reel',
     // 黑底發光那支：左一條長的，右邊上大下兩格
     build: () =>
       split(
@@ -188,6 +201,7 @@ export const PRESETS: { id: string; name: string; build: () => LayoutNode }[] = 
   {
     id: 'side',
     name: '大＋三',
+    format: 'reel',
     // 雲那支：左邊一大格（放影片），右邊三格疊起來
     build: () =>
       split(
@@ -204,4 +218,69 @@ export const PRESETS: { id: string; name: string; build: () => LayoutNode }[] = 
         ),
       ),
   },
+  { id: 'wall-one', name: '一格', format: 'wall', build: () => cell('c1', 'roll') },
+  {
+    id: 'wall-three',
+    name: '三聯',
+    format: 'wall',
+    build: () =>
+      split(
+        's1',
+        'row',
+        1 / 3,
+        cell('c1', 'strata'),
+        split('s2', 'row', 0.5, cell('c2', 'roll'), cell('c3', 'rings')),
+      ),
+  },
+  {
+    id: 'wall-main',
+    name: '主＋四',
+    format: 'wall',
+    // 左邊一大格，右邊 2×2
+    build: () =>
+      split(
+        's1',
+        'row',
+        0.5,
+        cell('c1', 'roll'),
+        split(
+          's2',
+          'column',
+          0.5,
+          split('s3', 'row', 0.5, cell('c2', 'rings'), cell('c3', 'strata')),
+          split('s4', 'row', 0.5, cell('c4', 'wheel'), cell('c5', 'spectrum')),
+        ),
+      ),
+  },
+  {
+    id: 'wall-six',
+    name: '六格牆',
+    format: 'wall',
+    // 3×2。look 照彈奏用的順序挑：彈奏模式只會換掉 c3、c4，換完剛好六個彈奏 look 各一個
+    build: () =>
+      split(
+        's1',
+        'column',
+        0.5,
+        split(
+          's2',
+          'row',
+          1 / 3,
+          cell('c1', 'roll'),
+          split('s3', 'row', 0.5, cell('c2', 'grid'), cell('c3', 'strata')),
+        ),
+        split(
+          's4',
+          'row',
+          1 / 3,
+          cell('c4', 'spectrum'),
+          split('s5', 'row', 0.5, cell('c5', 'wheel'), cell('c6', 'glide')),
+        ),
+      ),
+  },
 ];
+
+/** 這種畫面可以選的版型，順序就是按鈕的順序。 */
+export function presetsFor(format: FormatId): Preset[] {
+  return PRESETS.filter((p) => p.format === format);
+}

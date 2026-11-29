@@ -52,3 +52,7 @@ for (const id of LIVE_LOOK_IDS) {
     });
   }
 }
+
+test('六格牆在彈奏模式：六格剛好是六個彈奏 look 各一個', () => {
+  expect(lookIds('wall-six')).toEqual([...LIVE_LOOK_IDS]);
+});

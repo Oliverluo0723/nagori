@@ -28,6 +28,14 @@ test('single cell: the look draws inside the plot box, the frame covers the whol
   expect([frame?.w, frame?.h]).toEqual([540, 960]);
 });
 
+test('橫式畫布：字級下限照短邊算，1920×1080 跟 1080 寬的輸出同一把尺', () => {
+  const surfaces = new RecordingSurfaceProvider();
+  renderFrame({ composition: single, t: 0, readings, surfaces, target: { w: 1920, h: 1080 } });
+  const { plot } = frameLayout(1920, 1080, false, 1);
+  const look = surfaces.surfaces.get('c1');
+  expect([look?.w, look?.h]).toEqual([plot.w, plot.h]);
+});
+
 test('layoutCells splits a row by ratio', () => {
   const root: LayoutNode = {
     kind: 'split',

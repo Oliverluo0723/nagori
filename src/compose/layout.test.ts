@@ -5,6 +5,7 @@ import {
   findCell,
   layoutTree,
   PRESETS,
+  presetsFor,
   ratioAt,
   removeCell,
   setCellLook,
@@ -86,6 +87,33 @@ describe('PRESETS', () => {
       for (const c of cells) expect(looks[c.lookId], `${p.id}/${c.lookId}`).toBeDefined();
       expect(new Set(cells.map((c) => c.id)).size).toBe(cells.length);
     }
+  });
+});
+
+describe('presetsFor', () => {
+  it('直式是原本四個，順序不變', () => {
+    expect(presetsFor('reel').map((p) => p.id)).toEqual(['one', 'stack', 'quad', 'side']);
+  });
+  it('滿版四個：一格、三聯、主＋四、六格牆', () => {
+    expect(presetsFor('wall').map((p) => [p.id, p.name, cellsOf(p.build()).length])).toEqual([
+      ['wall-one', '一格', 1],
+      ['wall-three', '三聯', 3],
+      ['wall-main', '主＋四', 5],
+      ['wall-six', '六格牆', 6],
+    ]);
+  });
+  it('六格牆是 3×2，格子照閱讀順序', () => {
+    const six = presetsFor('wall').find((p) => p.id === 'wall-six');
+    if (!six) throw new Error('no wall-six');
+    const { cells } = layoutTree(six.build(), { x: 0, y: 0, w: 1800, h: 1000 });
+    expect(cells.map((c) => [c.id, Math.round(c.x), c.y, Math.round(c.w), c.h])).toEqual([
+      ['c1', 0, 0, 600, 500],
+      ['c2', 600, 0, 600, 500],
+      ['c3', 1200, 0, 600, 500],
+      ['c4', 0, 500, 600, 500],
+      ['c5', 600, 500, 600, 500],
+      ['c6', 1200, 500, 600, 500],
+    ]);
   });
 });
 

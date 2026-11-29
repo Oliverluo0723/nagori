@@ -10,6 +10,7 @@ import {
 } from 'mediabunny';
 import p5 from 'p5';
 import type { Readings } from '../analysis/types';
+import { outputSize } from '../compose/format';
 import { renderFrame } from '../compose/render';
 import { P5SurfaceProvider } from '../compose/surface-p5';
 import { themes } from '../compose/themes';
@@ -17,8 +18,6 @@ import type { Composition } from '../compose/types';
 import { type ExportRange, frameCount, frameTime } from './range';
 import { type ClipFiles, ExportVideos } from './videoExport';
 
-export const EXPORT_WIDTH = 1080;
-export const EXPORT_HEIGHT = 1920;
 export const EXPORT_FPS = 30;
 const AUDIO_RATE = 48000;
 
@@ -74,7 +73,7 @@ async function sliceAudio(url: string, range: ExportRange): Promise<AudioBuffer>
 }
 
 /**
- * 逐幀重畫輸出 mp4（H.264 + AAC，1080×1920）。
+ * 逐幀重畫輸出 mp4（H.264 + AAC）。尺寸跟著 `composition.aspect`：直式 1080×1920，滿版 1920×1080。
  * 跟預覽走同一個 renderFrame；look 的尺寸全都跟著 h 縮放，所以畫大張就是更銳利的同一張圖。
  * 同一組輸入每次畫出同樣的幀（幀時間只由 range 與 fps 決定）。
  */
@@ -82,8 +81,7 @@ export async function exportVideo(opts: ExportOptions): Promise<Blob> {
   const { composition, readings, audioUrl, range, signal } = opts;
   const fps = opts.fps ?? EXPORT_FPS;
   const progress = opts.onProgress ?? (() => {});
-  const w = EXPORT_WIDTH;
-  const h = EXPORT_HEIGHT;
+  const { w, h } = outputSize(composition.aspect);
 
   if (!(await canEncodeVideo('avc', { width: w, height: h, quality: QUALITY_HIGH }))) {
     throw new Error('這個瀏覽器不能編 H.264（請用 Chrome）');

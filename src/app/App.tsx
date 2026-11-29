@@ -2,11 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Stage } from '../analysis/analyzeAudio';
 import { bpmAt } from '../analysis/tempo';
 import type { SourceKind } from '../analysis/types';
+import { FORMATS, outputSize } from '../compose/format';
 import {
   cellsOf,
   findCell,
   layoutTree,
-  PRESETS,
+  presetsFor,
   ratioAt,
   removeCell,
   setCellLook,
@@ -16,7 +17,7 @@ import {
 } from '../compose/layout';
 import { contentBox, DEFAULT_CANVAS } from '../compose/render';
 import { themes } from '../compose/themes';
-import type { Composition, LayoutNode, Split, VideoLayer } from '../compose/types';
+import type { Composition, FormatId, LayoutNode, Split, VideoLayer } from '../compose/types';
 import { dragAlign, newVideoLayer } from '../compose/video';
 import { nextBeats } from '../live/beat';
 import { liveKeyFor, releasesAll } from '../live/input';
@@ -30,11 +31,17 @@ import { exportVideo } from '../render/exportVideo';
 import { createPreview, type Preview } from '../render/preview';
 import { type ExportLength, exportRange } from '../render/range';
 import { type Clip, isVideoFile, loadClip } from './clips';
+import { fitCanvas, type Size } from './fit';
+import { canvasAspect, initialRoots, liveRoots, type Roots, withRoot } from './formatState';
 import { useProject } from './useProject';
 import './App.css';
 
-const PREVIEW_WIDTH = 540;
-const PREVIEW_HEIGHT = Math.round((PREVIEW_WIDTH * 16) / 9);
+/** 外框還沒量到之前先用的像素數 */
+const INITIAL_PIXELS: Size = { w: 540, h: 960 };
+/** 全螢幕時滑鼠停這麼久，游標和選格框就淡掉（毫秒） */
+const IDLE_MS = 2000;
+/** 拖視窗時等這麼久沒再變才重建畫布（毫秒） */
+const RESIZE_SETTLE_MS = 120;
 
 type LookGroupId = 'drums' | 'bass' | 'chords' | 'notes' | 'spectrum' | 'mix';
 
@@ -71,12 +78,6 @@ const LIVE_GROUPED_LOOKS = GROUPED_LOOKS.map((g) => ({
   looks: g.looks.filter((lk) => isLiveLook(lk.id)),
 })).filter((g) => g.looks.length > 0);
 const LIVE_LOOK_LIST = LIVE_GROUPED_LOOKS.flatMap((g) => g.looks);
-
-/** 打開時的版面：上下兩格，換成彈奏用的 look（鋼琴捲、鼓格） */
-function initialLayout(): LayoutNode {
-  const stack = PRESETS.find((p) => p.id === 'stack') ?? PRESETS[0];
-  return liveLayout(stack.build());
-}
 
 function clock(s: number): string {
   const m = Math.floor(s / 60);
@@ -129,7 +130,19 @@ const STAGE_TEXT: Record<Stage, string> = {
 export function App() {
   const { state, drop, setTempo } = useProject();
   const [themeId, setThemeId] = useState<string>('darkGlow');
-  const [root, setRoot] = useState<LayoutNode>(initialLayout);
+  // 畫面：直式（Reels）或滿版（橫式螢幕牆）。拼版各記各的，輸出跟著畫面走
+  const [format, setFormat] = useState<FormatId>('reel');
+  const [roots, setRoots] = useState<Roots>(initialRoots);
+  /** 全螢幕：兩欄和播放列收起來，畫布放到最大（滿版時照螢幕的形狀鋪滿） */
+  const [presenting, setPresenting] = useState(false);
+  /** 全螢幕時滑鼠一陣子沒動 */
+  const [idle, setIdle] = useState(false);
+  const root = roots[format];
+  const setRoot = useCallback(
+    (update: LayoutNode | ((r: LayoutNode) => LayoutNode)) =>
+      setRoots((rs) => withRoot(rs, format, update)),
+    [format],
+  );
   const [selectedId, setSelectedId] = useState('c1');
   const [framed, setFramed] = useState(true);
   const [signature, setSignature] = useState(DEFAULT_CANVAS.signature);
@@ -145,26 +158,33 @@ export function App() {
         const v = findCell(r, cellId)?.video;
         return v ? setCellVideo(r, cellId, { ...v, ...patch }) : r;
       }),
-    [],
+    [setRoot],
   );
   /** 影片放進一格：新影片從歌的 0 秒開始；換影片沿用原本的起點與設定。 */
-  const putVideo = useCallback(async (cellId: string, file: File) => {
-    setClipError(null);
-    try {
-      const clip = await loadClip(file);
-      setClips((cs) => ({ ...cs, [clip.id]: clip }));
-      setRoot((r) => {
-        const old = findCell(r, cellId)?.video;
-        return setCellVideo(r, cellId, old ? { ...old, clipId: clip.id } : newVideoLayer(clip.id));
-      });
-      setSelectedId(cellId);
-    } catch {
-      setClipError(`讀不了 ${file.name}（Chrome 要能播才行）`);
-    }
-  }, []);
+  const putVideo = useCallback(
+    async (cellId: string, file: File) => {
+      setClipError(null);
+      try {
+        const clip = await loadClip(file);
+        setClips((cs) => ({ ...cs, [clip.id]: clip }));
+        setRoot((r) => {
+          const old = findCell(r, cellId)?.video;
+          return setCellVideo(
+            r,
+            cellId,
+            old ? { ...old, clipId: clip.id } : newVideoLayer(clip.id),
+          );
+        });
+        setSelectedId(cellId);
+      } catch {
+        setClipError(`讀不了 ${file.name}（Chrome 要能播才行）`);
+      }
+    },
+    [setRoot],
+  );
   const setLookId = useCallback(
     (id: string) => setRoot((r) => setCellLook(r, selectedCell.id, id)),
-    [selectedCell.id],
+    [selectedCell.id, setRoot],
   );
   const [playing, setPlaying] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -174,6 +194,11 @@ export function App() {
   const [exporting, setExporting] = useState<ExportState>({ status: 'idle' });
   const exportAbort = useRef<AbortController | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
+  /** 舞台外框的大小（CSS px）；還沒量到是 0×0 */
+  const [box, setBox] = useState<Size>({ w: 0, h: 0 });
+  /** 畫布實際畫的像素數；疊在畫布上的選格框與分隔線也用這組數字換算 */
+  const [pixels, setPixels] = useState<Size>(INITIAL_PIXELS);
   const audioRef = useRef<HTMLAudioElement>(null);
   const previewRef = useRef<Preview | null>(null);
 
@@ -189,13 +214,13 @@ export function App() {
   const songTitle = state.status === 'ready' ? state.name : undefined;
   const composition = useMemo<Composition>(
     () => ({
-      aspect: { w: 9, h: 16 },
+      aspect: FORMATS[format].aspect,
       root,
       themeId,
       title: songTitle,
-      canvas: framed ? { ...DEFAULT_CANVAS, signature } : undefined,
+      canvas: framed ? { ...FORMATS[format].canvas, signature } : undefined,
     }),
-    [themeId, root, songTitle, framed, signature],
+    [format, themeId, root, songTitle, framed, signature],
   );
 
   useEffect(() => {
@@ -205,28 +230,57 @@ export function App() {
     const preview = createPreview({
       host,
       audio,
-      width: PREVIEW_WIDTH,
+      width: INITIAL_PIXELS.w,
+      height: INITIAL_PIXELS.h,
       onEnded: () => setPlaying(false),
     });
     previewRef.current = preview;
-    // preview 用 px 寫死顯示尺寸；改成填滿外框，讓 CSS 依視窗高度縮放
-    const canvas = host.querySelector('canvas');
-    if (canvas) {
-      canvas.style.width = '100%';
-      canvas.style.height = '100%';
-    }
     return () => {
       preview.destroy();
       previewRef.current = null;
     };
   }, []);
 
+  // 量舞台外框：畫布的顯示大小與像素數都從它算
+  useEffect(() => {
+    const el = frameRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([entry]) => {
+      const w = Math.floor(entry.contentRect.width);
+      const h = Math.floor(entry.contentRect.height);
+      setBox((b) => (b.w === w && b.h === h ? b : { w, h }));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const fit = useMemo(
+    () => fitCanvas(box, canvasAspect(format, presenting)),
+    [box, format, presenting],
+  );
+  const fitW = fit.pixels.w;
+  const fitH = fit.pixels.h;
+  const measured = fit.css.w > 0 && fit.css.h > 0;
+  // 顯示大小立刻跟著視窗（CSS）；像素數等視窗停下來才換，拖的時候不會每一幀重建畫布
+  useEffect(() => {
+    if (!measured) return;
+    const timer = window.setTimeout(
+      () => setPixels((p) => (p.w === fitW && p.h === fitH ? p : { w: fitW, h: fitH })),
+      RESIZE_SETTLE_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [fitW, fitH, measured]);
+
+  useEffect(() => {
+    previewRef.current?.resize(pixels.w, pixels.h);
+  }, [pixels]);
+
   // 彈奏模式：要在建立預覽的 effect 之後，previewRef 才有東西
   useEffect(() => {
     const preview = previewRef.current;
     if (!liveMode || !preview) return;
-    // 切到彈奏：格子裡不是彈奏用的 look 就換掉，免得有格子不跟著鍵盤動
-    setRoot((r) => liveLayout(r));
+    // 切到彈奏：兩種畫面的格子裡不是彈奏用的 look 都換掉，免得有格子不跟著鍵盤動
+    setRoots(liveRoots);
     // setLive 會停掉正在播的歌
     setPlaying(false);
     const session = createLiveSession();
@@ -448,7 +502,7 @@ export function App() {
       const url = URL.createObjectURL(blob);
       const fileName = exportFileName(
         ready.name,
-        root.kind === 'cell' ? lookId : 'reel',
+        root.kind === 'cell' ? lookId : FORMATS[format].fileTag,
         range.start,
       );
       const a = document.createElement('a');
@@ -465,25 +519,25 @@ export function App() {
     }
   };
 
-  // 拼版：預覽座標（540×960）下的格子與切線，蓋在畫布上給人點、拖
+  // 拼版：畫布像素座標下的格子與切線，蓋在畫布上給人點、拖
   const edit = useMemo(() => {
-    const { box, gap } = contentBox(composition, PREVIEW_WIDTH, PREVIEW_HEIGHT);
-    return { ...layoutTree(composition.root, box, gap), gap };
-  }, [composition]);
+    const content = contentBox(composition, pixels.w, pixels.h);
+    return { ...layoutTree(composition.root, content.box, content.gap), gap: content.gap };
+  }, [composition, pixels]);
   const multi = root.kind === 'split';
   const overlayRef = useRef<HTMLDivElement>(null);
   /** 螢幕座標落在哪一格（拖影片進來時用）；不在畫布上回 undefined。 */
   const cellAt = (clientX: number, clientY: number): string | undefined => {
     const host = overlayRef.current?.getBoundingClientRect();
     if (!host) return undefined;
-    const x = ((clientX - host.left) / host.width) * PREVIEW_WIDTH;
-    const y = ((clientY - host.top) / host.height) * PREVIEW_HEIGHT;
+    const x = ((clientX - host.left) / host.width) * pixels.w;
+    const y = ((clientY - host.top) / host.height) * pixels.h;
     return edit.cells.find((c) => x >= c.x && x < c.x + c.w && y >= c.y && y < c.y + c.h)?.id;
   };
   /** 在選中的影片格上拖：移動 cover 裁切的對齊點。 */
   const alignDrag = useRef<{ x: number; y: number; ax: number; ay: number } | null>(null);
-  const pctX = (v: number) => `${(v / PREVIEW_WIDTH) * 100}%`;
-  const pctY = (v: number) => `${(v / PREVIEW_HEIGHT) * 100}%`;
+  const pctX = (v: number) => `${(v / pixels.w) * 100}%`;
+  const pctY = (v: number) => `${(v / pixels.h) * 100}%`;
 
   const split = (direction: Split['direction']) => {
     const r = splitCell(root, selectedCell.id, direction);
@@ -495,6 +549,56 @@ export function App() {
     setRoot(next);
     setSelectedId(cellsOf(next)[0].id);
   };
+
+  const enterPresent = useCallback(() => {
+    // 先收起兩欄：瀏覽器不給全螢幕（被擋、不支援）時，至少畫布還是放到最大
+    setPresenting(true);
+    // 焦點留在按鈕上的話，接著按空白鍵會同時觸發按鈕和播放
+    (document.activeElement as HTMLElement | null)?.blur();
+    try {
+      document.documentElement.requestFullscreen?.()?.catch(() => {});
+    } catch {
+      // 同步丟出來的也一樣不管
+    }
+  }, []);
+  const exitPresent = useCallback(() => {
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    setPresenting(false);
+  }, []);
+
+  // 瀏覽器內建的 Esc（或其他方式）離開全螢幕：跟著收回來
+  useEffect(() => {
+    const onChange = () => {
+      if (!document.fullscreenElement) setPresenting(false);
+    };
+    document.addEventListener('fullscreenchange', onChange);
+    return () => document.removeEventListener('fullscreenchange', onChange);
+  }, []);
+
+  // 全螢幕中：Esc 離開（全螢幕被擋掉時只剩這條路）；滑鼠停一陣子就把游標和選格框淡掉
+  useEffect(() => {
+    if (!presenting) return;
+    let timer = 0;
+    const wake = () => {
+      setIdle(false);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setIdle(true), IDLE_MS);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') exitPresent();
+    };
+    wake();
+    window.addEventListener('mousemove', wake);
+    window.addEventListener('mousedown', wake);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.clearTimeout(timer);
+      setIdle(false);
+      window.removeEventListener('mousemove', wake);
+      window.removeEventListener('mousedown', wake);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [presenting, exitPresent]);
 
   // 鍵盤：空白鍵播放／暫停（彈奏模式是開關節奏），↑↓ 換 look，←→ 跳一小節
   useEffect(() => {
@@ -528,7 +632,7 @@ export function App() {
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: 整頁是拖放區，沒有鍵盤對應的操作
     <div
-      className={`app${dragging ? ' dragging' : ''}`}
+      className={`app${dragging ? ' dragging' : ''}${presenting ? ' presenting' : ''}${idle ? ' idle' : ''}`}
       onDragOver={(e) => {
         e.preventDefault();
         if (!dragging) setDragging(true);
@@ -561,6 +665,23 @@ export function App() {
           <button type="button" className={liveMode ? 'on' : ''} onClick={() => setMode('live')}>
             即時彈奏
           </button>
+        </div>
+
+        <div className="segmented format-switch">
+          {Object.values(FORMATS).map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              className={f.id === format ? 'on' : ''}
+              disabled={exporting.status === 'running'}
+              onClick={() => {
+                setFormat(f.id);
+                setSelectedId(cellsOf(roots[f.id])[0].id);
+              }}
+            >
+              {f.name}
+            </button>
+          ))}
         </div>
 
         {liveMode && (
@@ -688,7 +809,7 @@ export function App() {
         <section className="compose">
           <div className="section-label">拼版</div>
           <div className="chips">
-            {PRESETS.map((p) => (
+            {presetsFor(format).map((p) => (
               <button
                 key={p.id}
                 type="button"
@@ -808,7 +929,9 @@ export function App() {
 
         {!liveMode && ready && range && (
           <section className="export">
-            <div className="section-label">輸出 1080×1920</div>
+            <div className="section-label">
+              輸出 {outputSize(FORMATS[format].aspect).w}×{outputSize(FORMATS[format].aspect).h}
+            </div>
             <div className="segmented">
               {LENGTHS.map((l) => (
                 <button
@@ -880,8 +1003,22 @@ export function App() {
       </aside>
 
       <main className="stage">
-        <div className="frame">
-          <div className="canvas-host">
+        {presenting ? (
+          <button type="button" className="present-exit" onClick={exitPresent}>
+            離開全螢幕 <kbd>Esc</kbd>
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="present-btn"
+            onClick={enterPresent}
+            title="畫布放到最大，兩欄收起來；Esc 離開"
+          >
+            全螢幕
+          </button>
+        )}
+        <div className="frame" ref={frameRef}>
+          <div className="canvas-host" style={{ width: fit.css.w, height: fit.css.h }}>
             <div ref={hostRef} className="canvas-mount" />
             <div className="overlay" ref={overlayRef}>
               {edit.cells.map((c) => {
@@ -912,7 +1049,7 @@ export function App() {
                         return;
                       const host = overlayRef.current?.getBoundingClientRect();
                       if (!host) return;
-                      const k = PREVIEW_WIDTH / host.width;
+                      const k = pixels.w / host.width;
                       const dx = (e.clientX - start.x) * k * (v.mirror ? -1 : 1);
                       const dy = (e.clientY - start.y) * k;
                       const a = dragAlign(clip, c, { x: start.ax, y: start.ay }, dx, dy);
@@ -940,8 +1077,8 @@ export function App() {
                       const host = e.currentTarget.parentElement?.getBoundingClientRect();
                       if (!host) return;
                       const pointer = {
-                        x: ((e.clientX - host.left) / host.width) * PREVIEW_WIDTH,
-                        y: ((e.clientY - host.top) / host.height) * PREVIEW_HEIGHT,
+                        x: ((e.clientX - host.left) / host.width) * pixels.w,
+                        y: ((e.clientY - host.top) / host.height) * pixels.h,
                       };
                       setRoot((r) => setRatio(r, d.splitId, ratioAt(d, pointer, edit.gap)));
                     }}

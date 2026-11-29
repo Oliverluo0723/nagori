@@ -63,6 +63,9 @@ export interface CanvasStyle {
   signature: string;
 }
 
+/** 畫面格式：直式 Reels，或橫式滿版（螢幕牆）。 */
+export type FormatId = 'reel' | 'wall';
+
 export interface Composition {
   aspect: { w: number; h: number };
   /** 沒給就整張滿版、沒有底欄（舊行為） */
