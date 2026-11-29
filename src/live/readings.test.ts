@@ -33,17 +33,32 @@ test('同一個音重複按下只算一顆', () => {
   expect(liveReadings([on(60, 1), on(60, 1.1), off(60, 2)], 3).notes).toHaveLength(1);
 });
 
+const beat = (o: boolean, time: number): LiveEvent => ({ type: 'beat', on: o, time });
+
+test('按鍵不會自己開始自動節奏', () => {
+  expect(liveReadings([on(60, 0), off(60, 0.2)], 2.1).drums).toEqual([]);
+});
+
 test('按的鼓疊在自動節奏上', () => {
-  const r = liveReadings([{ type: 'drum', drum: 'kick', time: 0.3 }], 1);
+  const r = liveReadings([beat(true, 0), { type: 'drum', drum: 'kick', time: 0.3 }], 1);
   expect(r.drums).toEqual(
     [...beatHits(0, 1), { time: 0.3, kind: 'kick', velocity: 1 }].sort((a, b) => a.time - b.time),
   );
 });
 
-test('第一次按鍵就開始自動節奏，打到現在為止', () => {
-  const r = liveReadings([on(60, 0), off(60, 0.2)], 2.1);
-  expect(r.drums).toEqual(beatHits(0, 2.1));
-  expect(r.drums.length).toBeGreaterThan(0);
+test('自動節奏打開後打到現在為止，從打開那一刻的第一拍開始', () => {
+  const r = liveReadings([beat(true, 1)], 3);
+  expect(r.drums).toEqual(beatHits(0, 2).map((h) => ({ ...h, time: h.time + 1 })));
+  expect(r.drums[0].time).toBe(1);
+});
+
+test('自動節奏關掉就停，再打開重新從第一拍開始', () => {
+  const r = liveReadings([beat(true, 0), beat(false, 1), beat(true, 5)], 6);
+  expect(r.drums).toEqual([
+    ...beatHits(0, 1),
+    ...beatHits(0, 1).map((h) => ({ ...h, time: h.time + 5 })),
+  ]);
+  expect(r.drums.some((h) => h.time >= 1 && h.time < 5)).toBe(false);
 });
 
 test('bass 是同時按住的最低音，換了就分段', () => {
@@ -70,7 +85,26 @@ test('兩顆音不成和弦', () => {
   expect(liveReadings([on(60, 0), on(64, 0)], 1).chords).toEqual([]);
 });
 
-test('session：還沒按鍵時 readings 是同一個物件；開始後每次都新（自動節奏一直在走）', () => {
+test('session：beat 開關，重複開或關不算', () => {
+  const s = createLiveSession();
+  s.beat(false, 0);
+  expect(s.readings(1)).toBe(s.readings(1));
+  s.beat(true, 0);
+  s.beat(true, 0.5);
+  s.beat(false, 1);
+  s.beat(false, 1.5);
+  expect(s.readings(3).drums).toEqual(beatHits(0, 1));
+});
+
+test('session：事件太多丟舊的時，還開著的自動節奏不會消失', () => {
+  const s = createLiveSession();
+  s.beat(true, 0);
+  for (let i = 0; i < 5000; i++) s.drum('hat', 1 + i * 0.001);
+  const drums = s.readings(10).drums;
+  expect(drums[0]).toEqual(beatHits(0, 10)[0]);
+});
+
+test('session：還沒按鍵時 readings 是同一個物件；開始後每次都新', () => {
   const s = createLiveSession();
   expect(s.readings(0)).toBe(s.readings(0));
   s.noteOn(60, 0);

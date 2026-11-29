@@ -89,6 +89,8 @@ export function createPreview(opts: PreviewOptions): Preview {
   const drawFrame = () => {
     const t = live ? live.now() : audio.currentTime;
     const r = live ? live.readings(t) : readings;
+    // 沒有讀數（彈奏切回匯入、還沒有歌）：清掉，不留彈奏的最後一格
+    if (!r) ctx.clearRect(0, 0, width, height);
     if (!composition || !r || !surfaces) return;
     const t0 = performance.now();
     videos.sync(composition.root, t, raf !== 0 && !live && !audio.paused);

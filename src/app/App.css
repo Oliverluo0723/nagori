@@ -768,7 +768,12 @@ kbd {
   margin-top: 8px;
 }
 
-/* 彈奏模式：播放列的位置換成一行鍵位提示 */
+/* 匯入／彈奏切換 */
+.mode-switch {
+  margin-bottom: 4px;
+}
+
+/* 彈奏模式：播放列換成節奏開關＋一行鍵位提示 */
 .transport.live-hint {
   justify-content: center;
   min-height: 44px;

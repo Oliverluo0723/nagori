@@ -177,8 +177,12 @@ export function App() {
   const audioRef = useRef<HTMLAudioElement>(null);
   const previewRef = useRef<Preview | null>(null);
 
-  // 沒有歌（或丟歌失敗）就是彈奏模式：鍵盤出聲，畫面即時跟著彈的東西
-  const liveMode = state.status === 'empty' || state.status === 'error';
+  // 匯入：丟歌進來分析、播放、輸出。彈奏：鍵盤出聲，畫面即時跟著彈的東西
+  const [mode, setMode] = useState<'import' | 'live'>('import');
+  const liveMode = mode === 'live';
+  const [beatOn, setBeatOn] = useState(false);
+  /** 彈奏模式裡開關自動節奏；不在彈奏模式是 null */
+  const toggleBeatRef = useRef<(() => void) | null>(null);
   const lookGroups = liveMode ? LIVE_GROUPED_LOOKS : GROUPED_LOOKS;
   const lookList = liveMode ? LIVE_LOOK_LIST : LOOK_LIST;
 
@@ -221,24 +225,53 @@ export function App() {
   useEffect(() => {
     const preview = previewRef.current;
     if (!liveMode || !preview) return;
-    // 從有歌（或分析中）回到彈奏：格子裡不是彈奏用的 look 就換掉，免得有格子不跟著鍵盤動
+    // 切到彈奏：格子裡不是彈奏用的 look 就換掉，免得有格子不跟著鍵盤動
     setRoot((r) => liveLayout(r));
+    // setLive 會停掉正在播的歌
+    setPlaying(false);
     const session = createLiveSession();
     const synth = createSynth();
     /** 第一次按鍵的 timeStamp（毫秒）；之前時間停在 0 */
     let zero: number | null = null;
     const secs = (ms: number) => (zero === null ? 0 : (ms - zero) / 1000);
     preview.setLive({ now: () => secs(performance.now()), readings: (t) => session.readings(t) });
-    /** 彈奏時間 0 對應的音訊時鐘秒數；第一次按鍵、AudioContext 建好後才有 */
+    /** 彈奏時間 0 對應的音訊時鐘秒數；AudioContext 建好後才有 */
     let audioZero: number | null = null;
+    const syncAudio = () => {
+      if (audioZero !== null) return;
+      const at = synth.time();
+      if (at !== null) audioZero = at - secs(performance.now());
+    };
+    /** 自動節奏打開的彈奏時間；關著是 null */
+    let beatFrom: number | null = null;
+    /** 已經預排到哪（從 beatFrom 起算的秒數） */
     let scheduledUntil = 0;
     // 自動節奏：用音訊時鐘預排，不靠畫面迴圈，拍子才不會跟著掉幀抖
-    const beatTimer = window.setInterval(() => {
-      if (audioZero === null) return;
-      const r = nextBeats(scheduledUntil, secs(performance.now()));
+    const scheduleBeat = () => {
+      if (beatFrom === null || audioZero === null) return;
+      const r = nextBeats(scheduledUntil, secs(performance.now()) - beatFrom);
       scheduledUntil = r.until;
-      for (const h of r.hits) synth.drum(h.kind, audioZero + h.time);
-    }, 25);
+      for (const h of r.hits) synth.drum(h.kind, audioZero + beatFrom + h.time);
+    };
+    const beatTimer = window.setInterval(scheduleBeat, 25);
+    toggleBeatRef.current = () => {
+      const ms = performance.now();
+      if (zero === null) zero = ms;
+      const t = secs(ms);
+      if (beatFrom === null) {
+        synth.wake();
+        syncAudio();
+        beatFrom = t;
+        scheduledUntil = 0;
+        session.beat(true, t);
+        scheduleBeat();
+        setBeatOn(true);
+      } else {
+        beatFrom = null;
+        session.beat(false, t);
+        setBeatOn(false);
+      }
+    };
 
     const onDown = (e: KeyboardEvent) => {
       const key = liveKeyFor({
@@ -261,10 +294,7 @@ export function App() {
         session.drum(key.drum, t);
         synth.drum(key.drum);
       }
-      if (audioZero === null) {
-        const at = synth.time();
-        if (at !== null) audioZero = at - secs(performance.now());
-      }
+      syncAudio();
     };
     // 放開一定要收，不管修飾鍵
     const onUp = (e: KeyboardEvent) => {
@@ -288,6 +318,8 @@ export function App() {
     window.addEventListener('blur', onBlur);
     return () => {
       window.clearInterval(beatTimer);
+      toggleBeatRef.current = null;
+      setBeatOn(false);
       window.removeEventListener('keydown', onDown);
       window.removeEventListener('keyup', onUp);
       window.removeEventListener('blur', onBlur);
@@ -464,14 +496,18 @@ export function App() {
     setSelectedId(cellsOf(next)[0].id);
   };
 
-  // 鍵盤：空白鍵播放／暫停，↑↓ 換 look，←→ 跳一小節
+  // 鍵盤：空白鍵播放／暫停（彈奏模式是開關節奏），↑↓ 換 look，←→ 跳一小節
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) return;
       if (e.code === 'Space') {
         e.preventDefault();
-        void togglePlay();
+        if (e.repeat) return;
+        if (liveMode) toggleBeatRef.current?.();
+        else void togglePlay();
+      } else if (liveMode && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        return;
       } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
         e.preventDefault();
         const bar = (60 / (bpm || 120)) * 4;
@@ -487,7 +523,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [togglePlay, lookId, setLookId, seek, now, bpm, lookList]);
+  }, [togglePlay, lookId, setLookId, seek, now, bpm, lookList, liveMode]);
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: 整頁是拖放區，沒有鍵盤對應的操作
@@ -507,7 +543,10 @@ export function App() {
         const video = files.find(isVideoFile);
         if (video) void putVideo(cellAt(e.clientX, e.clientY) ?? selectedCell.id, video);
         const rest = files.filter((f) => !isVideoFile(f));
-        if (rest.length > 0) drop(rest);
+        if (rest.length > 0) {
+          setMode('import');
+          drop(rest);
+        }
       }}
     >
       <aside className="panel panel--left">
@@ -515,21 +554,38 @@ export function App() {
           nagori<span>.</span>
         </h1>
 
-        <label className="drop">
-          <strong>{ready ? '換一首歌' : '拖入音檔'}</strong>
-          <span>或點這裡選檔・附 .mid 更準</span>
-          <input
-            type="file"
-            multiple
-            accept=".mp3,.wav,.aiff,.aif,.flac,.m4a,.ogg,.mid,.midi"
-            onChange={(e) => {
-              if (e.target.files) drop(Array.from(e.target.files));
-              e.target.value = '';
-            }}
-          />
-        </label>
+        <div className="segmented mode-switch">
+          <button type="button" className={liveMode ? '' : 'on'} onClick={() => setMode('import')}>
+            匯入歌曲
+          </button>
+          <button type="button" className={liveMode ? 'on' : ''} onClick={() => setMode('live')}>
+            即時彈奏
+          </button>
+        </div>
 
-        {state.status === 'analyzing' && (
+        {liveMode && (
+          <p className="note">
+            用鍵盤彈，畫面跟著動。按 <kbd>空白</kbd> 或下方按鈕開關節奏。
+          </p>
+        )}
+
+        {!liveMode && (
+          <label className="drop">
+            <strong>{ready ? '換一首歌' : '拖入音檔'}</strong>
+            <span>或點這裡選檔・附 .mid 更準</span>
+            <input
+              type="file"
+              multiple
+              accept=".mp3,.wav,.aiff,.aif,.flac,.m4a,.ogg,.mid,.midi"
+              onChange={(e) => {
+                if (e.target.files) drop(Array.from(e.target.files));
+                e.target.value = '';
+              }}
+            />
+          </label>
+        )}
+
+        {!liveMode && state.status === 'analyzing' && (
           <div>
             <p className="status">
               分析中・{STAGE_TEXT[state.stage]} {Math.round(state.fraction * 100)}%
@@ -539,9 +595,11 @@ export function App() {
             </div>
           </div>
         )}
-        {state.status === 'error' && <p className="error">{ERROR_TEXT[state.reason]}</p>}
+        {!liveMode && state.status === 'error' && (
+          <p className="error">{ERROR_TEXT[state.reason]}</p>
+        )}
 
-        {ready && (
+        {!liveMode && ready && (
           <section>
             <p className="song-name">{ready.name}</p>
             <dl className="stats">
@@ -586,7 +644,7 @@ export function App() {
           </section>
         )}
 
-        {ready && candidates.length > 0 && (
+        {!liveMode && ready && candidates.length > 0 && (
           <details className="tune">
             <summary>節拍校正</summary>
             <div>
@@ -748,7 +806,7 @@ export function App() {
           )}
         </section>
 
-        {ready && range && (
+        {!liveMode && ready && range && (
           <section className="export">
             <div className="section-label">輸出 1080×1920</div>
             <div className="segmented">
@@ -809,7 +867,7 @@ export function App() {
 
         {liveMode ? (
           <p className="hint-keys">
-            <kbd>↑</kbd>
+            <kbd>空白</kbd> 節奏 <kbd>↑</kbd>
             <kbd>↓</kbd> 換 look
           </p>
         ) : (
@@ -894,7 +952,18 @@ export function App() {
           </div>
         </div>
         {liveMode ? (
-          <div className="transport live-hint">{KEY_HINT}</div>
+          <div className="transport live-hint">
+            <button
+              type="button"
+              className={`play${beatOn ? ' on' : ''}`}
+              onClick={() => toggleBeatRef.current?.()}
+              aria-label={beatOn ? '停止節奏' : '開始節奏'}
+              title={beatOn ? '停止節奏（空白鍵）' : '開始節奏（空白鍵）'}
+            >
+              {beatOn ? '■' : '▶'}
+            </button>
+            <span>{KEY_HINT}</span>
+          </div>
         ) : (
           <div className="transport">
             <button

@@ -9,6 +9,8 @@ export interface Synth {
   noteOff(midi: number): void;
   /** at：音訊時鐘的秒數（預排用）；沒給就是現在 */
   drum(drum: DrumKind, at?: number): void;
+  /** 先建好 AudioContext（要在使用者操作裡呼叫），time() 才有值 */
+  wake(): void;
   /** 音訊時鐘現在的秒數；還沒發過聲（AudioContext 還沒建立）是 null */
   time(): number | null;
   allOff(): void;
@@ -45,7 +47,7 @@ interface Voice {
 /**
  * 內建音色：兩個微微走音的三角波疊一個低八度的正弦，軟起音、短釋放。
  * 鼓：kick 是下滑的正弦，snare 是帶通雜訊加一點音高，hat 是高通的短雜訊。
- * AudioContext 在第一次 noteOn / drum 時才建立（瀏覽器要求在使用者操作裡）。
+ * AudioContext 在第一次 noteOn / drum / wake 時才建立（瀏覽器要求在使用者操作裡）。
  */
 export function createSynth(): Synth {
   let ctx: AudioContext | null = null;
@@ -169,6 +171,9 @@ export function createSynth(): Synth {
         hp.frequency.value = 7000;
         noiseBurst(c, hp, 0.5, 0.05, t);
       }
+    },
+    wake() {
+      ensure();
     },
     time() {
       return ctx ? ctx.currentTime : null;

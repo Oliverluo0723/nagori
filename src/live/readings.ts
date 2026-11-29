@@ -17,7 +17,9 @@ export { LIVE_BPM };
 export type LiveEvent =
   | { type: 'on'; midi: number; time: number }
   | { type: 'off'; midi: number; time: number }
-  | { type: 'drum'; drum: DrumKind; time: number };
+  | { type: 'drum'; drum: DrumKind; time: number }
+  /** 自動節奏開／關；每次打開都從小節第一拍重新開始 */
+  | { type: 'beat'; on: boolean; time: number };
 
 /** 鋼琴捲固定顯示的音域：鍵位 C4–C5 各外擴 2 個半音 */
 export const LIVE_NOTE_RANGE: [number, number] = [58, 74];
@@ -75,8 +77,22 @@ export function liveReadings(events: readonly LiveEvent[], now: number): Reading
     segStart = end;
   };
 
+  /** 自動節奏打開的時間；關著是 null */
+  let beatFrom: number | null = null;
+  const beatUntil = (end: number) => {
+    if (beatFrom === null) return;
+    const from = beatFrom;
+    for (const h of beatHits(0, end - from)) drums.push({ ...h, time: h.time + from });
+  };
+
   for (const e of events) {
-    if (e.type === 'drum') {
+    if (e.type === 'beat') {
+      if (e.on && beatFrom === null) beatFrom = e.time;
+      else if (!e.on) {
+        beatUntil(e.time);
+        beatFrom = null;
+      }
+    } else if (e.type === 'drum') {
       drums.push({ time: e.time, kind: e.drum, velocity: 1 });
     } else if (e.type === 'on') {
       if (held.has(e.midi)) continue;
@@ -104,15 +120,15 @@ export function liveReadings(events: readonly LiveEvent[], now: number): Reading
     });
   }
   closeSegment(now);
+  beatUntil(now);
   notes.sort((a, b) => a.time - b.time || a.midi - b.midi);
-  // 第一次按鍵（時間 0）就開始自動節奏；按的鼓疊在上面
-  const allDrums =
-    events.length > 0 ? [...beatHits(0, now), ...drums].sort((a, b) => a.time - b.time) : drums;
+  // 自動節奏和按的鼓疊在一起
+  drums.sort((a, b) => a.time - b.time);
 
   return {
     duration: Math.max(60, now),
     tempo: LIVE_TEMPO,
-    drums: allDrums,
+    drums,
     roles: [],
     notes,
     bass,
@@ -136,7 +152,9 @@ export interface LiveSession {
   drum(drum: DrumKind, time: number): void;
   /** 放開所有按住的音 */
   releaseAll(time: number): void;
-  /** 還沒按過鍵時回傳同一個物件；開始後自動節奏一直在走，每次都重算 */
+  /** 自動節奏開／關 */
+  beat(on: boolean, time: number): void;
+  /** 還沒有任何事件時回傳同一個物件；之後每次都重算 */
   readings(now: number): Readings;
 }
 
@@ -144,10 +162,16 @@ export function createLiveSession(): LiveSession {
   const events: LiveEvent[] = [];
   const held = new Set<number>();
   let empty: Readings | null = null;
+  /** 自動節奏打開的時間；關著是 null */
+  let beatFrom: number | null = null;
 
   const push = (e: LiveEvent) => {
     events.push(e);
-    if (events.length > MAX_EVENTS) events.splice(0, events.length - MAX_EVENTS);
+    if (events.length <= MAX_EVENTS) return;
+    const dropped = events.splice(0, events.length - MAX_EVENTS);
+    // 丟掉的舊事件裡有「節奏打開」而節奏還開著：補回最前面，節奏才不會從畫面上消失
+    if (beatFrom !== null && dropped.some((d) => d.type === 'beat' && d.on && d.time === beatFrom))
+      events.unshift({ type: 'beat', on: true, time: beatFrom });
   };
 
   return {
@@ -165,6 +189,11 @@ export function createLiveSession(): LiveSession {
     },
     releaseAll(time) {
       for (const midi of [...held]) this.noteOff(midi, time);
+    },
+    beat(on, time) {
+      if (on === (beatFrom !== null)) return;
+      beatFrom = on ? time : null;
+      push({ type: 'beat', on, time });
     },
     readings(now) {
       if (events.length > 0) return liveReadings(events, now);
