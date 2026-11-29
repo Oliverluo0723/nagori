@@ -18,12 +18,14 @@ const fakeReadings = (pcm: Float32Array, sampleRate: number): Readings => ({
   roles: [],
   chords: [],
   bass: [],
+  notes: [{ time: 0, duration: 1, midi: 60, velocity: 0.8 }],
   source: {
     tempo: 'audio' as const,
     drums: 'audio' as const,
     chords: 'none' as const,
     bass: 'none' as const,
     key: 'none' as const,
+    notes: 'audio' as const,
   },
 });
 
@@ -44,6 +46,21 @@ test('mp3 without mid → analysed from audio', async () => {
   });
   expect(r.ok).toBe(true);
   if (r.ok) expect(r.readings.source?.drums).toBe('audio');
+});
+
+test('沒轉出音符（轉譜模型不在）→ 提示鋼琴捲會是空的', async () => {
+  const r = await loadDroppedFiles([new File([''], 'song.mp3')], {
+    ...deps,
+    decode: fakeDecode,
+    analyze: async (input) => ({ ...fakeReadings(input.pcm, input.sampleRate), notes: [] }),
+    separate: false,
+  });
+  expect(r.ok).toBe(true);
+  if (r.ok) {
+    expect(r.notes).toHaveLength(1);
+    expect(r.notes[0]).toMatch(/沒轉出音符/);
+    expect(r.notes[0]).toMatch(/setup:models/);
+  }
 });
 
 test('mp3 without mid and without a decoder → parse-failed', async () => {

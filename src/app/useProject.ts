@@ -24,6 +24,9 @@ const noteFor = (separationError: string | undefined) =>
     ? NOTE_NO_MODEL
     : `分軌失敗，改用混音分析：${separationError}`;
 
+const NOTE_NO_NOTES =
+  '沒轉出音符，鋼琴捲、街機這類看音符的 look 會是空的（轉譜模型不在就先跑 pnpm setup:models）';
+
 const isAbort = (err: unknown) => err instanceof Error && err.name === 'AbortError';
 
 export interface LoadDeps {
@@ -135,6 +138,7 @@ export async function loadDroppedFiles(files: File[], deps: LoadDeps): Promise<L
     if (!midiReadings && audioReadings?.source?.tempo === 'none')
       return { ok: false, reason: 'no-beat' };
     const readings = mergeReadings(midiReadings, audioReadings);
+    if (!readings.notes?.length) notes.push(NOTE_NO_NOTES);
     const createUrl = deps.createUrl ?? ((f: File) => URL.createObjectURL(f));
     return {
       ok: true,
