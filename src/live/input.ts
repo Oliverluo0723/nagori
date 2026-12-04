@@ -46,10 +46,3 @@ export function liveKeyFor(e: KeyInput): LiveKey | null {
 export function releasesAll(key: string): boolean {
   return key === 'Meta';
 }
-
-/** 骰子（全部重骰）的快捷鍵：R。Cmd+R／Ctrl+R 是重新整理，不搶；按著不放不連骰。 */
-export function isDiceKey(e: KeyInput): boolean {
-  if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return false;
-  if (isTypingTarget(e.target, e.type)) return false;
-  return e.code === 'KeyR';
-}

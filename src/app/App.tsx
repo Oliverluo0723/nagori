@@ -20,7 +20,7 @@ import { themes } from '../compose/themes';
 import type { Composition, FormatId, LayoutNode, Split, VideoLayer } from '../compose/types';
 import { dragAlign, newVideoLayer } from '../compose/video';
 import { nextBeats } from '../live/beat';
-import { isDiceKey, isTypingTarget, liveKeyFor, releasesAll } from '../live/input';
+import { isTypingTarget, liveKeyFor, releasesAll } from '../live/input';
 import { KEY_HINT, KEY_MAP } from '../live/keys';
 import { isLiveLook, liveLayout } from '../live/looks';
 import { createLiveSession } from '../live/readings';
@@ -669,25 +669,13 @@ export function App() {
     };
   }, [presenting, exitPresent]);
 
-  // 鍵盤：空白鍵播放／暫停（彈奏模式是開關節奏），↑↓ 換 look，←→ 跳一小節，R 骰一組
+  // 鍵盤：空白鍵播放／暫停（彈奏模式是開關節奏），↑↓ 換 look，←→ 跳一小節
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       // 只有在打字的欄位才讓開；滑桿、勾選框上照樣能用（拖完質感滑桿焦點會留在上面）
       if (el && isTypingTarget(el.tagName, (el as HTMLInputElement).type)) return;
-      const dice = isDiceKey({
-        code: e.code,
-        repeat: e.repeat,
-        metaKey: e.metaKey,
-        ctrlKey: e.ctrlKey,
-        altKey: e.altKey,
-        target: el?.tagName ?? '',
-        type: (el as HTMLInputElement | null)?.type,
-      });
-      if (dice) {
-        e.preventDefault();
-        roll('all');
-      } else if (e.code === 'Space') {
+      if (e.code === 'Space') {
         e.preventDefault();
         if (e.repeat) return;
         if (liveMode) toggleBeatRef.current?.();
@@ -709,7 +697,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [togglePlay, lookId, setLookId, seek, now, bpm, lookList, liveMode, roll]);
+  }, [togglePlay, lookId, setLookId, seek, now, bpm, lookList, liveMode]);
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: 整頁是拖放區，沒有鍵盤對應的操作
@@ -908,7 +896,7 @@ export function App() {
             <button
               type="button"
               className="chip"
-              title="換一組拼版，每一格也換 look（R）"
+              title="換一組拼版，每一格也換 look"
               onClick={() => roll('all')}
             >
               🎲 全部
@@ -1112,13 +1100,13 @@ export function App() {
         {liveMode ? (
           <p className="hint-keys">
             <kbd>空白</kbd> 節奏 <kbd>↑</kbd>
-            <kbd>↓</kbd> 換 look <kbd>R</kbd> 隨機
+            <kbd>↓</kbd> 換 look
           </p>
         ) : (
           <p className="hint-keys">
             <kbd>空白</kbd> 播放 <kbd>↑</kbd>
             <kbd>↓</kbd> 換 look <kbd>←</kbd>
-            <kbd>→</kbd> 跳一小節 <kbd>R</kbd> 隨機
+            <kbd>→</kbd> 跳一小節
           </p>
         )}
       </aside>
