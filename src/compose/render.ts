@@ -3,6 +3,7 @@ import type { Painter } from '../looks/painter/painter';
 import { readoutsFor } from '../looks/readouts';
 import { looks } from '../looks/registry';
 import type { Look, LookContext } from '../looks/types';
+import { type Finisher, finishPlan } from './finish';
 import { drawFooter } from './footer';
 import { drawFrame, frameLayout } from './frame';
 import { type Box, findCell, layoutTree } from './layout';
@@ -89,6 +90,8 @@ export interface RenderFrameOptions {
   target: { w: number; h: number; ctx?: CanvasRenderingContext2D };
   /** 有影片格才需要；沒給的話影片格只畫底色。 */
   videos?: VideoProvider;
+  /** 整張畫完後蓋質感用；沒給、沒有 ctx 或強度 0 就不蓋。 */
+  finisher?: Finisher;
 }
 
 /** 疊在影片上的 look 與外框：background() 改成清成透明，其他照舊。 */
@@ -218,5 +221,11 @@ export function renderFrame(opts: RenderFrameOptions): void {
     if (target.ctx && strip.image) {
       target.ctx.drawImage(strip.image, 0, top, target.w, target.h - top);
     }
+  }
+
+  // 質感層：格子、影片、圖片、留白、底欄全部畫完後，對整張畫布蓋一道
+  if (target.ctx && opts.finisher) {
+    const plan = finishPlan(theme.finish, composition.finish ?? 0, t, target.w, target.h);
+    if (plan) opts.finisher.apply(target.ctx, target.w, target.h, plan);
   }
 }

@@ -26,6 +26,7 @@ export const darkGlow: Theme = {
     '#d66cff', // B
   ],
   glow: true,
+  finish: { bloom: 0.6, grain: 0.5, vignette: 0.5, fiber: 0 },
 };
 
 export const paperInk: Theme = {
@@ -51,6 +52,7 @@ export const paperInk: Theme = {
     '#8a3f9a', // B
   ],
   glow: false,
+  finish: { bloom: 0, grain: 0.3, vignette: 0.2, fiber: 0.6 },
 };
 
 export const themes: Record<string, Theme> = {

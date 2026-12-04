@@ -3,6 +3,7 @@ import { expect, test } from 'vitest';
 import { makeMidi } from '../../test/fixtures/midi';
 import { buildTempoMap } from '../analysis/tempo';
 import type { Readings } from '../analysis/types';
+import type { FinishPlan } from './finish';
 import { frameLayout } from './frame';
 import { contentBox, DEFAULT_CANVAS, layoutCells, renderFrame } from './render';
 import { RecordingSurfaceProvider } from './surface';
@@ -167,4 +168,63 @@ test('video cell: video only skips the look; look on top draws with a cleared ba
   renderFrame({ composition: over, t: 0, readings, surfaces: s2, target: { w: 540, h: 960 } });
   expect(s2.surfaces.get('c1')?.painter.ops[0]).toEqual({ op: 'clear', args: [] });
   expect(s2.surfaces.get('c1:frame')?.painter.ops[0]).toEqual({ op: 'clear', args: [] });
+});
+
+function spyFinisher() {
+  const calls: FinishPlan[] = [];
+  return {
+    calls,
+    apply: (_c: unknown, _w: number, _h: number, plan: FinishPlan) => void calls.push(plan),
+    destroy() {},
+  };
+}
+// 這些測試的格子沒有真的圖，renderFrame 不會真的往 ctx 畫東西
+const fakeCtx = new Proxy({}, { get: () => () => {} }) as unknown as CanvasRenderingContext2D;
+
+test('沒給強度或強度 0：不呼叫質感層', () => {
+  for (const c of [single, { ...single, finish: 0 }]) {
+    const finisher = spyFinisher();
+    renderFrame({
+      composition: c,
+      t: 1,
+      readings,
+      surfaces: new RecordingSurfaceProvider(),
+      target: { w: 540, h: 960, ctx: fakeCtx },
+      finisher,
+    });
+    expect(finisher.calls).toHaveLength(0);
+  }
+});
+
+test('有強度：每幀蓋一次，用主題的配方', () => {
+  const finisher = spyFinisher();
+  renderFrame({
+    composition: { ...single, finish: 0.5 },
+    t: 1,
+    readings,
+    surfaces: new RecordingSurfaceProvider(),
+    target: { w: 540, h: 960, ctx: fakeCtx },
+    finisher,
+  });
+  expect(finisher.calls).toHaveLength(1);
+  expect(finisher.calls[0]).toMatchObject({
+    bloom: 0.3,
+    grain: 0.25,
+    vignette: 0.25,
+    fiber: 0,
+    scale: 0.5,
+  });
+});
+
+test('沒有 ctx（只記錄不畫）：不呼叫質感層', () => {
+  const finisher = spyFinisher();
+  renderFrame({
+    composition: { ...single, finish: 1 },
+    t: 1,
+    readings,
+    surfaces: new RecordingSurfaceProvider(),
+    target: { w: 540, h: 960 },
+    finisher,
+  });
+  expect(finisher.calls).toHaveLength(0);
 });

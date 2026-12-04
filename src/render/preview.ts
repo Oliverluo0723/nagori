@@ -1,9 +1,12 @@
 import p5 from 'p5';
 import type { Readings } from '../analysis/types';
+import { createFinisher } from '../compose/finish-canvas';
 import { renderFrame } from '../compose/render';
 import { P5SurfaceProvider } from '../compose/surface-p5';
 import { themes } from '../compose/themes';
 import type { Composition } from '../compose/types';
+import type { Stills } from '../compose/video';
+import { gapStats } from './frameGaps';
 import { type ClipUrls, PreviewVideos } from './videoPreview';
 
 /** 即時彈奏：時間與讀數由它給，不讀音檔。 */
@@ -16,8 +19,8 @@ export interface LiveSource {
 export interface Preview {
   setComposition(c: Composition): void;
   setReadings(r: Readings): void;
-  /** 影片清單（clipId → blob URL） */
-  setClips(urls: ClipUrls): void;
+  /** 影片清單（clipId → blob URL）與圖片清單（clipId → 解好的圖） */
+  setClips(urls: ClipUrls, stills?: Stills): void;
   play(): Promise<void>;
   pause(): void;
   seek(t: number): void;
@@ -50,6 +53,22 @@ function recordFrameMs(ms: number): void {
   if (list.length > 60) list.shift();
 }
 
+/** 最多留幾筆幀間隔（60 Hz 約 10 秒）。 */
+const MAX_GAPS = 600;
+
+/**
+ * 開發模式：畫面迴圈每兩幀實際隔多久放在 window.__otoFrameGaps，
+ * 在 console 叫 __otoGapStats() 看統計。量掉幀看這個，不看 __otoFrameMs（它只量得到 JS）。
+ */
+function recordFrameGap(ms: number): void {
+  const w = window as unknown as { __otoFrameGaps?: number[]; __otoGapStats?: () => unknown };
+  if (!w.__otoFrameGaps) w.__otoFrameGaps = [];
+  const list = w.__otoFrameGaps;
+  list.push(ms);
+  if (list.length > MAX_GAPS) list.shift();
+  if (!w.__otoGapStats) w.__otoGapStats = () => gapStats(w.__otoFrameGaps ?? []);
+}
+
 /**
  * 預覽：播放器報告時間，畫面查 Readings 畫對應那一幀。
  * 跟輸出走同一個 renderFrame，只是尺寸跟著畫面上顯示的大小。
@@ -75,6 +94,7 @@ export function createPreview(opts: PreviewOptions): Preview {
   let live: LiveSource | null = null;
   let raf = 0;
   let surfaces: P5SurfaceProvider | null = null;
+  const finisher = createFinisher();
   // 暫停中影片 seek 完要補畫一次；播放中迴圈自己會畫
   const videos = new PreviewVideos(() => {
     if (!raf) drawFrame();
@@ -108,11 +128,20 @@ export function createPreview(opts: PreviewOptions): Preview {
       surfaces,
       target: { w: width, h: height, ctx },
       videos,
+      finisher,
     });
     if (import.meta.env.DEV) recordFrameMs(performance.now() - t0);
   };
 
+  /** 上一幀的時間；迴圈停下再開時歸零，第一筆間隔不記 */
+  let lastFrameAt = 0;
+
   const loop = () => {
+    if (import.meta.env.DEV) {
+      const at = performance.now();
+      if (lastFrameAt) recordFrameGap(at - lastFrameAt);
+      lastFrameAt = at;
+    }
     drawFrame();
     raf = requestAnimationFrame(loop);
   };
@@ -120,6 +149,7 @@ export function createPreview(opts: PreviewOptions): Preview {
   const stopLoop = () => {
     if (raf) cancelAnimationFrame(raf);
     raf = 0;
+    lastFrameAt = 0;
   };
 
   const handleEnded = () => {
@@ -147,8 +177,8 @@ export function createPreview(opts: PreviewOptions): Preview {
       readings = r;
       drawFrame();
     },
-    setClips(urls) {
-      videos.setClips(urls);
+    setClips(urls, stills) {
+      videos.setClips(urls, stills);
       drawFrame();
     },
     async play() {
@@ -190,6 +220,7 @@ export function createPreview(opts: PreviewOptions): Preview {
       stopLoop();
       audio.removeEventListener('ended', handleEnded);
       surfaces?.destroy();
+      finisher.destroy();
       videos.destroy();
       sketch.remove();
       canvas.remove();

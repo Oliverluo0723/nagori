@@ -1,6 +1,13 @@
 import { cellsOf } from '../compose/layout';
 import type { LayoutNode } from '../compose/types';
-import { clipRunning, clipTime, type VideoFrame, type VideoProvider } from '../compose/video';
+import {
+  clipRunning,
+  clipTime,
+  type Stills,
+  stillFrames,
+  type VideoFrame,
+  type VideoProvider,
+} from '../compose/video';
 
 /** 預覽只需要影片的網址；輸出另外直接讀檔案。 */
 export type ClipUrls = Record<string, string>;
@@ -16,25 +23,32 @@ const PLAY_DRIFT = 0.2;
 const PAUSE_DRIFT = 1 / 60;
 
 /**
- * 預覽用的影片：每個影片格一個靜音的 <video>。
+ * 預覽用的影片：每個影片格一個靜音的 <video>。圖片格不建 <video>，直接回那張圖。
  * 歌在播、影片在範圍內就讓它自己播（順），漂移太多才 seek；其餘時候停在對應那一幀。
  * 輸出不走這裡（要逐幀精確），見 videoExport.ts。
  */
 export class PreviewVideos implements VideoProvider {
   private readonly entries = new Map<string, Entry>();
   private urls: ClipUrls = {};
+  private stills: Stills = {};
+  /** 這一幀的圖片格（cellId → 圖）；每次 sync 重算 */
+  private stillCells = new Map<string, VideoFrame>();
 
   /** 影片 seek 完、載好時叫一聲，讓暫停中的預覽重畫。 */
   constructor(private readonly onFrameReady: () => void) {}
 
-  setClips(urls: ClipUrls): void {
+  setClips(urls: ClipUrls, stills: Stills = {}): void {
     this.urls = urls;
+    this.stills = stills;
   }
 
   /** 每畫一幀前呼叫：建立／收掉 <video>，對齊到歌的時間。 */
   sync(root: LayoutNode, t: number, playing: boolean): void {
     const live = new Set<string>();
+    this.stillCells = stillFrames(root, this.stills);
     for (const cell of cellsOf(root)) {
+      // 圖片格不進 live：同一格原本的 <video> 會在下面被收掉
+      if (this.stillCells.has(cell.id)) continue;
       const layer = cell.video;
       const url = layer ? this.urls[layer.clipId] : undefined;
       if (!layer || !url) continue;
@@ -65,6 +79,8 @@ export class PreviewVideos implements VideoProvider {
   }
 
   frame(cellId: string): VideoFrame | null {
+    const still = this.stillCells.get(cellId);
+    if (still) return still;
     const el = this.entries.get(cellId)?.el;
     if (!el || el.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return null;
     return { image: el, w: el.videoWidth, h: el.videoHeight };

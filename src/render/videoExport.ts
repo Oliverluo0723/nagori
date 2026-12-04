@@ -1,7 +1,13 @@
 import { ALL_FORMATS, BlobSource, CanvasSink, Input, type WrappedCanvas } from 'mediabunny';
 import { cellsOf } from '../compose/layout';
 import type { LayoutNode } from '../compose/types';
-import { clipTime, type VideoFrame, type VideoProvider } from '../compose/video';
+import {
+  clipTime,
+  type Stills,
+  stillFrames,
+  type VideoFrame,
+  type VideoProvider,
+} from '../compose/video';
 
 /** 輸出要讀的影片檔（clipId → 檔案）。 */
 export type ClipFiles = Record<string, Blob>;
@@ -17,12 +23,23 @@ interface Track {
  * 時間只由幀號決定，所以同一組輸入每次拿到同一幀。
  */
 export class ExportVideos implements VideoProvider {
-  private constructor(private readonly tracks: Map<string, Track>) {}
+  private constructor(
+    private readonly tracks: Map<string, Track>,
+    /** 圖片格（cellId → 圖）：每一幀都是同一張，不開解碼器 */
+    private readonly stillCells: Map<string, VideoFrame>,
+  ) {}
 
-  static async open(root: LayoutNode, files: ClipFiles, times: number[]): Promise<ExportVideos> {
+  static async open(
+    root: LayoutNode,
+    files: ClipFiles,
+    times: number[],
+    stills: Stills = {},
+  ): Promise<ExportVideos> {
     const tracks = new Map<string, Track>();
+    const stillCells = stillFrames(root, stills);
     try {
       for (const cell of cellsOf(root)) {
+        if (stillCells.has(cell.id)) continue;
         const layer = cell.video;
         const file = layer ? files[layer.clipId] : undefined;
         if (!layer || !file) continue;
@@ -42,7 +59,7 @@ export class ExportVideos implements VideoProvider {
       for (const tr of tracks.values()) tr.input.dispose();
       throw err;
     }
-    return new ExportVideos(tracks);
+    return new ExportVideos(tracks, stillCells);
   }
 
   /** 換到下一個時間點；取不到幀（例如在第一幀之前）就沿用上一幀。 */
@@ -57,7 +74,7 @@ export class ExportVideos implements VideoProvider {
   }
 
   frame(cellId: string): VideoFrame | null {
-    return this.tracks.get(cellId)?.current ?? null;
+    return this.stillCells.get(cellId) ?? this.tracks.get(cellId)?.current ?? null;
   }
 
   async close(): Promise<void> {

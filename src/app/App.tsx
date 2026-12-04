@@ -30,7 +30,16 @@ import type { Look } from '../looks/types';
 import { exportVideo } from '../render/exportVideo';
 import { createPreview, type Preview } from '../render/preview';
 import { type ExportLength, exportRange } from '../render/range';
-import { type Clip, isVideoFile, loadClip } from './clips';
+import {
+  type Clip,
+  clipErrorText,
+  loadClip,
+  mediaKind,
+  pickMedia,
+  stillsOf,
+  videoFiles,
+  videoUrls,
+} from './clips';
 import { fitCanvas, type Size } from './fit';
 import { canvasAspect, initialRoots, liveRoots, type Roots, withRoot } from './formatState';
 import { useProject } from './useProject';
@@ -130,6 +139,8 @@ const STAGE_TEXT: Record<Stage, string> = {
 export function App() {
   const { state, drop, setTempo } = useProject();
   const [themeId, setThemeId] = useState<string>('darkGlow');
+  /** 質感強度 0..1：整張畫面最後蓋的顆粒、光暈、暗角、紙紋。0 = 不蓋。預設關著，要的人自己拉 */
+  const [finish, setFinish] = useState(0);
   // 畫面：直式（Reels）或滿版（橫式螢幕牆）。拼版各記各的，輸出跟著畫面走
   const [format, setFormat] = useState<FormatId>('reel');
   const [roots, setRoots] = useState<Roots>(initialRoots);
@@ -152,6 +163,9 @@ export function App() {
   const [clipError, setClipError] = useState<string | null>(null);
   const selectedVideo = selectedCell.video;
   const selectedClip = selectedVideo ? clips[selectedVideo.clipId] : undefined;
+  /** 選中的格子放的是圖片（不會動，沒有起點） */
+  const selectedStill = selectedClip?.kind === 'image';
+  const mediaWord = selectedStill ? '圖片' : '影片';
   const patchVideo = useCallback(
     (cellId: string, patch: Partial<VideoLayer>) =>
       setRoot((r) => {
@@ -160,8 +174,8 @@ export function App() {
       }),
     [setRoot],
   );
-  /** 影片放進一格：新影片從歌的 0 秒開始；換影片沿用原本的起點與設定。 */
-  const putVideo = useCallback(
+  /** 影片或圖片放進一格：新的從歌的 0 秒開始、置中；換一個沿用原本的起點與設定。 */
+  const putMedia = useCallback(
     async (cellId: string, file: File) => {
       setClipError(null);
       try {
@@ -177,7 +191,7 @@ export function App() {
         });
         setSelectedId(cellId);
       } catch {
-        setClipError(`讀不了 ${file.name}（Chrome 要能播才行）`);
+        setClipError(clipErrorText(file.name, mediaKind(file) ?? 'video'));
       }
     },
     [setRoot],
@@ -217,10 +231,11 @@ export function App() {
       aspect: FORMATS[format].aspect,
       root,
       themeId,
+      finish,
       title: songTitle,
       canvas: framed ? { ...FORMATS[format].canvas, signature } : undefined,
     }),
-    [format, themeId, root, songTitle, framed, signature],
+    [format, themeId, finish, root, songTitle, framed, signature],
   );
 
   useEffect(() => {
@@ -388,9 +403,7 @@ export function App() {
   }, [composition]);
 
   useEffect(() => {
-    previewRef.current?.setClips(
-      Object.fromEntries(Object.values(clips).map((c) => [c.id, c.url])),
-    );
+    previewRef.current?.setClips(videoUrls(clips), stillsOf(clips));
   }, [clips]);
 
   const audioUrl = state.status === 'ready' ? state.audioUrl : null;
@@ -488,7 +501,8 @@ export function App() {
         readings: ready.readings,
         audioUrl: ready.audioUrl,
         range,
-        clips: Object.fromEntries(Object.values(clips).map((c) => [c.id, c.file])),
+        clips: videoFiles(clips),
+        stills: stillsOf(clips),
         signal: ac.signal,
         onProgress: (f) => {
           const percent = Math.floor(f * 100);
@@ -644,9 +658,8 @@ export function App() {
         e.preventDefault();
         setDragging(false);
         const files = Array.from(e.dataTransfer.files);
-        const video = files.find(isVideoFile);
-        if (video) void putVideo(cellAt(e.clientX, e.clientY) ?? selectedCell.id, video);
-        const rest = files.filter((f) => !isVideoFile(f));
+        const { media, rest } = pickMedia(files);
+        if (media) void putMedia(cellAt(e.clientX, e.clientY) ?? selectedCell.id, media);
         if (rest.length > 0) {
           setMode('import');
           drop(rest);
@@ -826,8 +839,8 @@ export function App() {
           <p className="compose-sel">
             選中 <b>{selectedCell.id}</b>・
             {selectedVideo && !selectedVideo.lookOnTop
-              ? '影片'
-              : `${selectedVideo ? '影片＋' : ''}${String(looks[lookId]?.number ?? 0).padStart(2, '0')} ${looks[lookId]?.name ?? ''}`}
+              ? mediaWord
+              : `${selectedVideo ? `${mediaWord}＋` : ''}${String(looks[lookId]?.number ?? 0).padStart(2, '0')} ${looks[lookId]?.name ?? ''}`}
           </p>
           <div className="chips">
             <button type="button" className="chip" onClick={() => split('row')}>
@@ -842,13 +855,13 @@ export function App() {
           </div>
           <div className="video-box">
             <label className="chip file-chip">
-              {selectedVideo ? '換影片' : '＋ 放影片'}
+              {selectedVideo ? '換一個' : '＋ 放影片或圖片'}
               <input
                 type="file"
-                accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.m4v,.webm"
+                accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.m4v,.webm,image/jpeg,image/png,image/webp,image/avif,image/gif,.jpg,.jpeg,.png,.webp,.avif,.gif"
                 onChange={(e) => {
                   const f = e.target.files?.[0];
-                  if (f) void putVideo(selectedCell.id, f);
+                  if (f) void putMedia(selectedCell.id, f);
                   e.target.value = '';
                 }}
               />
@@ -859,7 +872,7 @@ export function App() {
                 className="chip"
                 onClick={() => setRoot((r) => setCellVideo(r, selectedCell.id, undefined))}
               >
-                拿掉影片
+                拿掉
               </button>
             )}
           </div>
@@ -867,28 +880,33 @@ export function App() {
           {selectedVideo && (
             <div className="video-opts">
               <p className="note">
-                {selectedClip?.name ?? '影片遺失'}・{clock(selectedClip?.duration ?? 0)}
+                {selectedClip?.name ?? '素材遺失'}
+                {selectedStill ? '' : `・${clock(selectedClip?.duration ?? 0)}`}
                 ・拖畫面調位置
               </p>
-              <label className="field">
-                歌的第幾秒開始播
-                <input
-                  type="number"
-                  step={0.1}
-                  value={Math.round(selectedVideo.start * 100) / 100}
-                  onChange={(e) =>
-                    patchVideo(selectedCell.id, { start: Number(e.target.value) || 0 })
-                  }
-                />
-              </label>
+              {!selectedStill && (
+                <label className="field">
+                  歌的第幾秒開始播
+                  <input
+                    type="number"
+                    step={0.1}
+                    value={Math.round(selectedVideo.start * 100) / 100}
+                    onChange={(e) =>
+                      patchVideo(selectedCell.id, { start: Number(e.target.value) || 0 })
+                    }
+                  />
+                </label>
+              )}
               <div className="chips">
-                <button
-                  type="button"
-                  className="chip"
-                  onClick={() => patchVideo(selectedCell.id, { start: now })}
-                >
-                  從播放線開始
-                </button>
+                {!selectedStill && (
+                  <button
+                    type="button"
+                    className="chip"
+                    onClick={() => patchVideo(selectedCell.id, { start: now })}
+                  >
+                    從播放線開始
+                  </button>
+                )}
                 <button
                   type="button"
                   className="chip"
@@ -1177,6 +1195,18 @@ export function App() {
                 </button>
               ))}
             </div>
+            <label className="finish">
+              質感
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={Math.round(finish * 100)}
+                onChange={(e) => setFinish(Number(e.target.value) / 100)}
+              />
+              <output>{Math.round(finish * 100)}</output>
+            </label>
           </div>
           <div className="section-label" style={{ margin: 0 }}>
             Looks <span className="look-count">{lookList.length}</span>

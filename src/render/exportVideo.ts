@@ -10,11 +10,13 @@ import {
 } from 'mediabunny';
 import p5 from 'p5';
 import type { Readings } from '../analysis/types';
+import { createFinisher } from '../compose/finish-canvas';
 import { outputSize } from '../compose/format';
 import { renderFrame } from '../compose/render';
 import { P5SurfaceProvider } from '../compose/surface-p5';
 import { themes } from '../compose/themes';
 import type { Composition } from '../compose/types';
+import type { Stills } from '../compose/video';
 import { type ExportRange, frameCount, frameTime } from './range';
 import { type ClipFiles, ExportVideos } from './videoExport';
 
@@ -29,6 +31,8 @@ export interface ExportOptions {
   range: ExportRange;
   /** 影片格用到的檔案（clipId → 檔案） */
   clips?: ClipFiles;
+  /** 圖片格用到的圖（clipId → 解好的圖） */
+  stills?: Stills;
   fps?: number;
   /** 0..1 */
   onProgress?: (fraction: number) => void;
@@ -101,7 +105,8 @@ export async function exportVideo(opts: ExportOptions): Promise<Blob> {
   const surfaces = new P5SurfaceProvider(sketch, () => themes[composition.themeId]?.glow ?? false);
   const n = frameCount(range, fps);
   const times = Array.from({ length: n }, (_, i) => frameTime(range, fps, i));
-  const videos = await ExportVideos.open(composition.root, opts.clips ?? {}, times);
+  const finisher = createFinisher();
+  const videos = await ExportVideos.open(composition.root, opts.clips ?? {}, times, opts.stills);
 
   const output = new Output({
     format: new Mp4OutputFormat({ fastStart: 'in-memory' }),
@@ -127,6 +132,7 @@ export async function exportVideo(opts: ExportOptions): Promise<Blob> {
         surfaces,
         target: { w, h, ctx },
         videos,
+        finisher,
       });
       await video.add(i / fps, 1 / fps);
       progress((i + 1) / n);
@@ -138,6 +144,7 @@ export async function exportVideo(opts: ExportOptions): Promise<Blob> {
     throw err;
   } finally {
     await videos.close();
+    finisher.destroy();
     surfaces.destroy();
     sketch.remove();
   }

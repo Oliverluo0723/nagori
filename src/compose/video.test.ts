@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
-import { clipRunning, clipTime, coverCrop, dragAlign } from './video';
+import type { LayoutNode } from './types';
+import { clipRunning, clipTime, coverCrop, dragAlign, newVideoLayer, stillFrames } from './video';
 
 test('clipTime pins the clip to song time and freezes at both ends', () => {
   const layer = { start: 10 };
@@ -32,4 +33,21 @@ test('dragAlign moves the image with the pointer and clamps', () => {
   expect(right.x).toBeLessThan(0.5);
   expect(right.y).toBe(0.5); // 垂直沒有多出來的，不動
   expect(dragAlign(src, dst, { x: 0.5, y: 0.5 }, -99999, 0).x).toBe(1);
+});
+
+const img = { image: {} as CanvasImageSource, w: 400, h: 300 };
+const two: LayoutNode = {
+  kind: 'split',
+  id: 's',
+  direction: 'column',
+  ratio: 0.5,
+  a: { kind: 'cell', id: 'a', lookId: 'rings', params: {}, video: newVideoLayer('i1') },
+  b: { kind: 'cell', id: 'b', lookId: 'rings', params: {}, video: newVideoLayer('v1') },
+};
+
+test('stillFrames：只有 clip 是圖片的格子', () => {
+  const m = stillFrames(two, { i1: img });
+  expect([...m.keys()]).toEqual(['a']);
+  expect(m.get('a')).toBe(img);
+  expect(stillFrames(two, {}).size).toBe(0);
 });

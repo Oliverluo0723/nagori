@@ -1,3 +1,14 @@
+/**
+ * 質感配方：每種效果的份量，0..1。實際強度 = 份量 × 畫面的質感強度（Composition.finish）。
+ * bloom 亮處往外暈開；grain 底片顆粒（隨時間變）；vignette 四角略暗；fiber 紙的纖維與不均勻。
+ */
+export interface Finish {
+  bloom: number;
+  grain: number;
+  vignette: number;
+  fiber: number;
+}
+
 /** 主題：look 只用這些語意顏色，不寫死色碼。整張畫布一次套一個主題。 */
 export interface Theme {
   id: string;
@@ -10,6 +21,8 @@ export interface Theme {
   /** 12 色，依 C、C♯、D … B 順序。 */
   noteColors: string[];
   glow: boolean;
+  /** 整張畫面最後蓋的質感 */
+  finish: Finish;
 }
 
 /**
@@ -74,4 +87,6 @@ export interface Composition {
   title?: string;
   root: LayoutNode;
   themeId: string;
+  /** 質感強度 0..1；沒給或 0 就不蓋（跟沒有質感層時逐像素相同） */
+  finish?: number;
 }

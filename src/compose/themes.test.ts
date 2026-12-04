@@ -22,3 +22,12 @@ test("both themes define 12 note colours and the spec'd core colours", () => {
   expect(themes[darkGlow.id]).toBe(darkGlow);
   expect(themes[paperInk.id]).toBe(paperInk);
 });
+
+test('質感配方：黑底有光暈沒紙紋，紙感有紙紋沒光暈，份量都在 0..1', () => {
+  expect(darkGlow.finish.bloom).toBeGreaterThan(0);
+  expect(darkGlow.finish.fiber).toBe(0);
+  expect(paperInk.finish.bloom).toBe(0);
+  expect(paperInk.finish.fiber).toBeGreaterThan(0);
+  for (const th of [darkGlow, paperInk])
+    for (const v of Object.values(th.finish)) expect(v >= 0 && v <= 1).toBe(true);
+});

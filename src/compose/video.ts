@@ -1,5 +1,8 @@
-import type { Box } from './layout';
-import type { VideoLayer } from './types';
+import { type Box, cellsOf } from './layout';
+import type { LayoutNode, VideoLayer } from './types';
+
+/** 格子裡放的素材：會動的影片，或一張不會動的圖片。 */
+export type ClipKind = 'video' | 'image';
 
 /** 一格影片在某一刻要畫的圖：預覽是 <video>，輸出是解好的幀。 */
 export interface VideoFrame {
@@ -11,6 +14,19 @@ export interface VideoFrame {
 /** 依 cellId 給目前這一刻的影片幀；還沒載好就回 null（那格先只畫底色）。 */
 export interface VideoProvider {
   frame(cellId: string): VideoFrame | null;
+}
+
+/** 圖片：clipId → 解好的那一張。 */
+export type Stills = Record<string, VideoFrame>;
+
+/** 每個圖片格要畫的那張圖（cellId → 圖）。影片格、空格、找不到圖的格子不在裡面。 */
+export function stillFrames(root: LayoutNode, stills: Stills): Map<string, VideoFrame> {
+  const out = new Map<string, VideoFrame>();
+  for (const cell of cellsOf(root)) {
+    const still = cell.video ? stills[cell.video.clipId] : undefined;
+    if (still) out.set(cell.id, still);
+  }
+  return out;
 }
 
 /** 最後一幀前留一點，免得落在最後一幀結束之後拿不到畫面。 */

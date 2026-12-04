@@ -605,6 +605,28 @@ kbd {
   gap: 14px;
 }
 
+/* 質感強度：標籤、滑桿、數字一排 */
+.finish {
+  display: grid;
+  grid-template-columns: auto 1fr 3ch;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.finish input {
+  min-width: 0;
+  accent-color: var(--accent);
+}
+
+.finish output {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
 .segmented {
   display: grid;
   grid-auto-flow: column;
