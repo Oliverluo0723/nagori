@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { type KeyInput, liveKeyFor, releasesAll } from './input';
+import { isTypingTarget, type KeyInput, liveKeyFor, releasesAll } from './input';
 
 const k = (over: Partial<KeyInput> = {}): KeyInput => ({
   code: 'KeyA',
@@ -44,4 +44,16 @@ test('焦點在勾選框或檔案選擇上時照樣彈（只有打字的欄位�
 test('放開 Cmd 時全部放開（macOS 按著 Cmd 時收不到其他鍵的 keyup）', () => {
   expect(releasesAll('Meta')).toBe(true);
   expect(releasesAll('a')).toBe(false);
+});
+
+test('isTypingTarget：只有真的要打字的欄位算；滑桿、勾選框不算', () => {
+  expect(isTypingTarget('INPUT', 'range')).toBe(false);
+  expect(isTypingTarget('INPUT', 'checkbox')).toBe(false);
+  expect(isTypingTarget('INPUT', 'text')).toBe(true);
+  expect(isTypingTarget('INPUT', 'number')).toBe(true);
+  expect(isTypingTarget('INPUT')).toBe(true);
+  expect(isTypingTarget('TEXTAREA')).toBe(true);
+  expect(isTypingTarget('SELECT')).toBe(true);
+  expect(isTypingTarget('BUTTON')).toBe(false);
+  expect(isTypingTarget('DIV')).toBe(false);
 });

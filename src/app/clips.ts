@@ -1,3 +1,5 @@
+import { cellsOf } from '../compose/layout';
+import type { LayoutNode } from '../compose/types';
 import type { ClipKind, Stills } from '../compose/video';
 
 /** 使用者丟進來的影片或圖片。檔案留在記憶體，版型只記 clipId。 */
@@ -156,4 +158,18 @@ export function stillsOf(clips: Record<string, Clip>): Stills {
     if (c.still) out[c.id] = { image: c.still, w: c.w, h: c.h };
   }
   return out;
+}
+
+/**
+ * 已經沒有任何一格在用的圖片 clip（roots 給每種畫面的拼版）。它們解好的圖很佔記憶體
+ * （一張 3840×2880 約 44 MB），換掉或拿掉之後要放掉。影片不算：它只留著檔案和網址。
+ */
+export function unusedStillIds(clips: Record<string, Clip>, roots: LayoutNode[]): string[] {
+  const used = new Set<string>();
+  for (const root of roots) {
+    for (const cell of cellsOf(root)) if (cell.video) used.add(cell.video.clipId);
+  }
+  return Object.values(clips)
+    .filter((c) => c.kind === 'image' && !used.has(c.id))
+    .map((c) => c.id);
 }

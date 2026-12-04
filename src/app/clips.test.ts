@@ -1,4 +1,6 @@
 import { expect, test } from 'vitest';
+import type { LayoutNode } from '../compose/types';
+import { newVideoLayer } from '../compose/video';
 import {
   type Clip,
   clipErrorText,
@@ -6,6 +8,7 @@ import {
   mediaKind,
   pickMedia,
   stillsOf,
+  unusedStillIds,
   videoFiles,
   videoUrls,
 } from './clips';
@@ -65,4 +68,42 @@ test('預覽與輸出的清單：影片給網址和檔案，圖片給解好的�
   expect(Object.keys(stills)).toEqual(['i2']);
   expect(stills.i2.image).toBe(still);
   expect([stills.i2.w, stills.i2.h]).toEqual([400, 300]);
+});
+
+test('unusedStillIds：沒有任何一種畫面的格子在用的圖片才算；影片不算', () => {
+  const file = {} as File;
+  const base = { name: 'x', file, w: 4, h: 3 };
+  const img = (id: string): Clip => ({
+    ...base,
+    id,
+    kind: 'image',
+    url: '',
+    still: {} as ImageBitmap,
+    duration: 0,
+  });
+  const clips: Record<string, Clip> = {
+    i1: img('i1'),
+    i2: img('i2'),
+    i3: img('i3'),
+    v4: { ...base, id: 'v4', kind: 'video', url: 'blob:v4', still: null, duration: 8 },
+  };
+  const cell = (id: string, clipId?: string): LayoutNode => ({
+    kind: 'cell',
+    id,
+    lookId: 'rings',
+    params: {},
+    ...(clipId ? { video: newVideoLayer(clipId) } : {}),
+  });
+  const reel: LayoutNode = {
+    kind: 'split',
+    id: 's1',
+    direction: 'column',
+    ratio: 0.5,
+    a: cell('c1', 'i1'),
+    b: cell('c2'),
+  };
+  const wall = cell('c1', 'i2');
+  expect(unusedStillIds(clips, [reel, wall])).toEqual(['i3']);
+  expect(unusedStillIds(clips, [cell('c1'), cell('c1')])).toEqual(['i1', 'i2', 'i3']);
+  expect(unusedStillIds({}, [reel])).toEqual([]);
 });

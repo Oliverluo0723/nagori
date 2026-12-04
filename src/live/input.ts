@@ -26,11 +26,19 @@ const NON_TEXT_INPUTS = new Set([
   'image',
 ]);
 
+/**
+ * 焦點是不是停在要打字（或用鍵盤選）的欄位上：是的話全域快捷鍵與彈奏鍵都要讓開。
+ * 滑桿、勾選框、檔案鈕不算：拖過質感滑桿之後，空白鍵和方向鍵要照樣能用。
+ */
+export function isTypingTarget(target: string, type?: string): boolean {
+  if (target === 'TEXTAREA' || target === 'SELECT') return true;
+  return target === 'INPUT' && !NON_TEXT_INPUTS.has(type ?? 'text');
+}
+
 /** 回傳要處理的鍵；不該處理（重複、組合鍵、在打字的欄位裡、不在鍵位表）回 null。 */
 export function liveKeyFor(e: KeyInput): LiveKey | null {
   if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return null;
-  if (e.target === 'TEXTAREA' || e.target === 'SELECT') return null;
-  if (e.target === 'INPUT' && !NON_TEXT_INPUTS.has(e.type ?? 'text')) return null;
+  if (isTypingTarget(e.target, e.type)) return null;
   return KEY_MAP[e.code] ?? null;
 }
 

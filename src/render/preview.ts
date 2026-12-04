@@ -53,20 +53,30 @@ function recordFrameMs(ms: number): void {
   if (list.length > 60) list.shift();
 }
 
-/** 最多留幾筆幀間隔（60 Hz 約 10 秒）。 */
-const MAX_GAPS = 600;
+/** 最多留幾筆幀間隔（120 Hz 的螢幕也留得住 10 秒）。 */
+const MAX_GAPS = 1200;
 
 /**
  * 開發模式：畫面迴圈每兩幀實際隔多久放在 window.__otoFrameGaps，
- * 在 console 叫 __otoGapStats() 看統計。量掉幀看這個，不看 __otoFrameMs（它只量得到 JS）。
+ * 在 console 叫 __otoGapStats() 看統計、__otoGapReset() 清掉重量。量掉幀看這個，不看 __otoFrameMs（它只量得到 JS）。
+ * 比兩種設定時比 median：dropped 是跟這一輪自己的中位數比，整輪一起變慢它看不出來。
  */
 function recordFrameGap(ms: number): void {
-  const w = window as unknown as { __otoFrameGaps?: number[]; __otoGapStats?: () => unknown };
+  const w = window as unknown as {
+    __otoFrameGaps?: number[];
+    __otoGapStats?: () => unknown;
+    __otoGapReset?: () => void;
+  };
   if (!w.__otoFrameGaps) w.__otoFrameGaps = [];
   const list = w.__otoFrameGaps;
   list.push(ms);
   if (list.length > MAX_GAPS) list.shift();
   if (!w.__otoGapStats) w.__otoGapStats = () => gapStats(w.__otoFrameGaps ?? []);
+  if (!w.__otoGapReset) {
+    w.__otoGapReset = () => {
+      w.__otoFrameGaps = [];
+    };
+  }
 }
 
 /**

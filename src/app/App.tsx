@@ -20,7 +20,7 @@ import { themes } from '../compose/themes';
 import type { Composition, FormatId, LayoutNode, Split, VideoLayer } from '../compose/types';
 import { dragAlign, newVideoLayer } from '../compose/video';
 import { nextBeats } from '../live/beat';
-import { liveKeyFor, releasesAll } from '../live/input';
+import { isTypingTarget, liveKeyFor, releasesAll } from '../live/input';
 import { KEY_HINT, KEY_MAP } from '../live/keys';
 import { isLiveLook, liveLayout } from '../live/looks';
 import { createLiveSession } from '../live/readings';
@@ -37,6 +37,7 @@ import {
   mediaKind,
   pickMedia,
   stillsOf,
+  unusedStillIds,
   videoFiles,
   videoUrls,
 } from './clips';
@@ -406,6 +407,20 @@ export function App() {
     previewRef.current?.setClips(videoUrls(clips), stillsOf(clips));
   }, [clips]);
 
+  // 沒有任何一格在用的圖片：放掉解好的那張圖。輸出中不動，輸出正拿著這些圖在畫
+  const exportRunning = exporting.status === 'running';
+  useEffect(() => {
+    if (exportRunning) return;
+    const ids = unusedStillIds(clips, [roots.reel, roots.wall]);
+    if (ids.length === 0) return;
+    for (const id of ids) clips[id]?.still?.close();
+    setClips((cs) => {
+      const next = { ...cs };
+      for (const id of ids) delete next[id];
+      return next;
+    });
+  }, [clips, roots, exportRunning]);
+
   const audioUrl = state.status === 'ready' ? state.audioUrl : null;
   useEffect(() => {
     // 任何非 ready 的狀態（分析中、錯誤）都先停下舊歌
@@ -618,7 +633,8 @@ export function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
-      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) return;
+      // 只有在打字的欄位才讓開；滑桿、勾選框上照樣能用（拖完質感滑桿焦點會留在上面）
+      if (el && isTypingTarget(el.tagName, (el as HTMLInputElement).type)) return;
       if (e.code === 'Space') {
         e.preventDefault();
         if (e.repeat) return;
