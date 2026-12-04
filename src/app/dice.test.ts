@@ -3,7 +3,14 @@ import { flatSpectrum } from '../../test/fixtures/looks';
 import { tempoMapFromBpm } from '../analysis/tempo';
 import type { Readings } from '../analysis/types';
 import { FORMATS } from '../compose/format';
-import { cellsOf, layoutTree, setCellLook, setCellVideo, splitCell } from '../compose/layout';
+import {
+  cellsOf,
+  layoutTree,
+  PRESETS,
+  setCellLook,
+  setCellVideo,
+  splitCell,
+} from '../compose/layout';
 import type { Cell, FormatId, LayoutNode, VideoLayer } from '../compose/types';
 import { newVideoLayer } from '../compose/video';
 import { LIVE_LOOK_IDS } from '../live/looks';
@@ -298,5 +305,90 @@ describe('邊界', () => {
     expect(rollAll({ root, format: 'reel', pool: ALL, seed: 1 })).not.toEqual(
       rollAll({ root, format: 'reel', pool: ALL, seed: 2 }),
     );
+  });
+});
+
+/** 畫面上每一格的位置與大小（排序過，不管樹怎麼長）。 */
+function rects(root: LayoutNode): string {
+  return layoutTree(root, { x: 0, y: 0, w: 1, h: 1 })
+    .cells.map((c) => [c.x, c.y, c.w, c.h].map((v) => v.toFixed(3)).join(','))
+    .sort()
+    .join(' ');
+}
+
+const presetRoot = (id: string): LayoutNode => {
+  const p = PRESETS.find((x) => x.id === id);
+  if (!p) throw new Error(id);
+  return p.build();
+};
+
+describe('審查後補的', () => {
+  test('shapeKey 看的是畫面上的格子，不是樹的長相：三聯和它的鏡像是同一個切法', () => {
+    const c = (id: string): LayoutNode => ({ kind: 'cell', id, lookId: 'rings', params: {} });
+    const trio: LayoutNode = {
+      kind: 'split',
+      id: 's1',
+      direction: 'row',
+      ratio: 1 / 3,
+      a: c('c1'),
+      b: { kind: 'split', id: 's2', direction: 'row', ratio: 0.5, a: c('c2'), b: c('c3') },
+    };
+    const mirrored: LayoutNode = {
+      kind: 'split',
+      id: 's1',
+      direction: 'row',
+      ratio: 2 / 3,
+      a: { kind: 'split', id: 's2', direction: 'row', ratio: 0.5, a: c('c1'), b: c('c2') },
+      b: c('c3'),
+    };
+    expect(shapeKey(mirrored)).toBe(shapeKey(trio));
+    expect(shapeKey({ ...trio, direction: 'column' })).not.toBe(shapeKey(trio));
+    expect(shapeKey({ ...trio, ratio: 0.4 })).not.toBe(shapeKey(trio));
+  });
+
+  test.each(['wall-three', 'wall-six', 'wall-main'])(
+    '從 %s 骰：畫面上的格子一定跟原本不一樣',
+    (id) => {
+      const root = presetRoot(id);
+      for (let seed = 1; seed <= 300; seed++) {
+        for (const roll of [rollAll, rollLayout]) {
+          const out = roll({ root, format: 'wall', pool: ALL, seed });
+          expect(rects(out), `seed ${seed}`).not.toBe(rects(root));
+        }
+      }
+    },
+  );
+
+  test('🎲 look：每一格都換成別的 look', () => {
+    const live = [...LIVE_LOOK_IDS];
+    const cases: [LayoutNode, string[]][] = [
+      [tree(['roll', 'grid']), live],
+      [tree([...live]), live],
+      [tree(['rings']), ALL],
+      [tree(['rings', 'flow', 'wheel', 'glide', 'dew', 'mesh']), ALL],
+    ];
+    for (const [root, pool] of cases) {
+      const before = looksOf(root);
+      for (let seed = 1; seed <= 200; seed++) {
+        const after = looksOf(rollLooks({ root, format: 'reel', pool, seed }));
+        after.forEach((id, i) => {
+          expect(id, `seed ${seed} 第 ${i + 1} 格沒換`).not.toBe(before[i]);
+        });
+        expect(new Set(after).size).toBe(after.length);
+        for (const id of after) expect(pool).toContain(id);
+      }
+    }
+  });
+
+  test('🎲 look：沒有別的 look 可以換，樹是同一個物件（不會白佔一步「上一組」）', () => {
+    const root = tree(['rings']);
+    expect(rollLooks({ root, format: 'reel', pool: ['rings'], seed: 1 })).toBe(root);
+  });
+
+  test('🎲 look：look 沒得換但參數要清，還是會換一棵樹', () => {
+    const root = withParams(tree(['rings']), 'c1', { speed: 3 });
+    const out = rollLooks({ root, format: 'reel', pool: ['rings'], seed: 1 });
+    expect(out).not.toBe(root);
+    expect(cellsOf(out)[0].params).toEqual({});
   });
 });

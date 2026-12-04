@@ -93,10 +93,15 @@ export function pickLooks(
   return out;
 }
 
-/** 切法的指紋：方向與比例（不含 look、素材、id）。用來判斷骰出來的是不是跟現在一樣。 */
+/**
+ * 切法的指紋：畫面上每一格的位置與大小（不含 look、素材、id）。用來判斷骰出來的是不是
+ * 跟現在一樣。看的是格子不是樹：等寬三欄和它的鏡像樹長得不一樣，畫出來卻是同一張。
+ */
 export function shapeKey(root: LayoutNode): string {
-  if (root.kind === 'cell') return 'c';
-  return `(${root.direction}:${root.ratio.toFixed(3)} ${shapeKey(root.a)} ${shapeKey(root.b)})`;
+  return layoutTree(root, { x: 0, y: 0, w: 1, h: 1 })
+    .cells.map((c) => [c.x, c.y, c.w, c.h].map((v) => v.toFixed(3)).join(','))
+    .sort()
+    .join(' ');
 }
 
 export interface DiceInput {
@@ -117,8 +122,25 @@ function relook(root: LayoutNode, pool: string[], rand: Rand): LayoutNode {
   const cells = cellsOf(root);
   const picked = pickLooks(cells.length, pool, rand);
   if (picked.length < cells.length) return root;
+  const now = cells.map((c) => c.lookId);
+  // 抽到跟原本一樣的格子：先跟別格對調（兩邊都不能換回自己原本的），沒得調就另外抽一個
+  for (let i = 0; i < picked.length; i++) {
+    if (picked[i] !== now[i]) continue;
+    const j = picked.findIndex((id, k) => k !== i && id !== now[i] && picked[i] !== now[k]);
+    if (j >= 0) {
+      [picked[i], picked[j]] = [picked[j], picked[i]];
+      continue;
+    }
+    const others = pool.filter((id) => id !== now[i]);
+    const fresh = others.filter((id) => !picked.includes(id));
+    const from = fresh.length > 0 ? fresh : others;
+    if (from.length > 0)
+      picked[i] = from[Math.min(from.length - 1, Math.floor(rand() * from.length))];
+  }
   let next = root;
   cells.forEach((cell, i) => {
+    // 什麼都沒變的格子不碰：整張都沒變就回傳原本那棵樹
+    if (picked[i] === cell.lookId && Object.keys(cell.params).length === 0) return;
     next = setCellLook(next, cell.id, picked[i]);
   });
   return next;

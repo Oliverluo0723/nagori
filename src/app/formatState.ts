@@ -53,6 +53,27 @@ export function popHistory(
   return { history: { ...h, [format]: stack.slice(0, -1) }, root: stack[stack.length - 1] };
 }
 
+/**
+ * 按「上一組」：拿回最後記下的那一份。彈奏模式下過一次 liveLayout：
+ * 在匯入模式骰的拼版，到彈奏模式才拿回來，裡面不會動的 look 照樣換掉。
+ */
+export function undoRoot(
+  h: History,
+  format: FormatId,
+  live: boolean,
+): { history: History; root: LayoutNode | undefined } {
+  const r = popHistory(h, format);
+  return r.root && live ? { ...r, root: liveLayout(r.root) } : r;
+}
+
+/**
+ * 還在用的拼版：畫面上的兩份，加上「上一組」記著的。
+ * 判斷哪些圖沒人用時要拿這一份：只看畫面上的，按回上一組時圖已經被放掉了。
+ */
+export function rootsInUse(roots: Roots, h: History): LayoutNode[] {
+  return [roots.reel, roots.wall, ...h.reel, ...h.wall];
+}
+
 /** 進彈奏模式：兩種畫面的拼版都過一次 liveLayout，免得有格子不跟著鍵盤動。 */
 export function liveRoots(roots: Roots): Roots {
   return { reel: liveLayout(roots.reel), wall: liveLayout(roots.wall) };

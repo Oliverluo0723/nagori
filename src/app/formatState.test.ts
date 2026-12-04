@@ -10,6 +10,8 @@ import {
   liveRoots,
   popHistory,
   pushHistory,
+  rootsInUse,
+  undoRoot,
   withRoot,
 } from './formatState';
 
@@ -109,4 +111,33 @@ test('上一組：不改到原本的堆疊', () => {
   expect(h.reel).toHaveLength(0);
   popHistory(next, 'reel');
   expect(next.reel).toHaveLength(1);
+});
+
+test('上一組：彈奏模式拿回來的拼版，每一格都是彈奏 look', () => {
+  const h = pushHistory(emptyHistory(), 'reel', cellWith('strata'));
+  const live = undoRoot(h, 'reel', true);
+  expect(live.root && cellsOf(live.root).every((c) => isLiveLook(c.lookId))).toBe(true);
+  expect(live.history.reel).toHaveLength(0);
+  // 匯入模式原樣拿回來
+  expect(undoRoot(h, 'reel', false).root).toBe(h.reel[0]);
+  expect(undoRoot(emptyHistory(), 'reel', true).root).toBeUndefined();
+});
+
+test('還在用的拼版：畫面上的兩份，加上「上一組」記著的', () => {
+  const roots = initialRoots();
+  const old = setCellVideo(cellWith('rings'), 'c1', {
+    clipId: 'i9',
+    start: 0,
+    alignX: 0.5,
+    alignY: 0.5,
+    mirror: false,
+    lookOnTop: false,
+  });
+  const h = pushHistory(pushHistory(emptyHistory(), 'reel', old), 'wall', cellWith('flow'));
+  const used = rootsInUse(roots, h);
+  expect(used).toHaveLength(4);
+  expect(used).toContain(roots.reel);
+  expect(used).toContain(roots.wall);
+  // 只有「上一組」還記著的圖，不能被當成沒人用
+  expect(used.some((r) => findCell(r, 'c1')?.video?.clipId === 'i9')).toBe(true);
 });

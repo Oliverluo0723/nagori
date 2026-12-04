@@ -49,9 +49,10 @@ import {
   type History,
   initialRoots,
   liveRoots,
-  popHistory,
   pushHistory,
   type Roots,
+  rootsInUse,
+  undoRoot,
   withRoot,
 } from './formatState';
 import { useProject } from './useProject';
@@ -256,11 +257,11 @@ export function App() {
     [root, format, dicePool, setRoot],
   );
   const undo = useCallback(() => {
-    const { history: rest, root: prev } = popHistory(history, format);
+    // 在匯入模式骰的、到彈奏模式才回來：不會動的 look 照樣換掉（undoRoot 管）
+    const { history: rest, root: prev } = undoRoot(history, format, liveMode);
     if (!prev) return;
     setHistory(rest);
-    // 在匯入模式骰的、到彈奏模式才回來：不會動的 look 照樣換掉
-    setRoot(liveMode ? liveLayout(prev) : prev);
+    setRoot(prev);
     setSelectedId('c1');
   }, [history, format, liveMode, setRoot]);
 
@@ -450,7 +451,7 @@ export function App() {
   useEffect(() => {
     if (exportRunning) return;
     // 「上一組」裡的拼版也算在用：按回去的時候圖要還在
-    const ids = unusedStillIds(clips, [roots.reel, roots.wall, ...history.reel, ...history.wall]);
+    const ids = unusedStillIds(clips, rootsInUse(roots, history));
     if (ids.length === 0) return;
     for (const id of ids) clips[id]?.still?.close();
     setClips((cs) => {
