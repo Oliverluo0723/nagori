@@ -28,6 +28,31 @@ export function withRoot(
   return next === roots[format] ? roots : { ...roots, [format]: next };
 }
 
+/** 「上一組」：骰子每換一次，把換掉的那份拼版記下來。每種畫面各記各的，最舊的在前。 */
+export type History = Record<FormatId, LayoutNode[]>;
+
+/** 每種畫面最多記這麼多步 */
+export const HISTORY_LIMIT = 20;
+
+export function emptyHistory(): History {
+  return { reel: [], wall: [] };
+}
+
+/** 記下一份（骰之前的樣子）；超過上限就丟最舊的。 */
+export function pushHistory(h: History, format: FormatId, root: LayoutNode): History {
+  return { ...h, [format]: [...h[format], root].slice(-HISTORY_LIMIT) };
+}
+
+/** 拿回最後記下的那一份；沒有就什麼都不變（history 是同一個物件、root 是 undefined）。 */
+export function popHistory(
+  h: History,
+  format: FormatId,
+): { history: History; root: LayoutNode | undefined } {
+  const stack = h[format];
+  if (stack.length === 0) return { history: h, root: undefined };
+  return { history: { ...h, [format]: stack.slice(0, -1) }, root: stack[stack.length - 1] };
+}
+
 /** 進彈奏模式：兩種畫面的拼版都過一次 liveLayout，免得有格子不跟著鍵盤動。 */
 export function liveRoots(roots: Roots): Roots {
   return { reel: liveLayout(roots.reel), wall: liveLayout(roots.wall) };

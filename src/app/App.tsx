@@ -20,13 +20,13 @@ import { themes } from '../compose/themes';
 import type { Composition, FormatId, LayoutNode, Split, VideoLayer } from '../compose/types';
 import { dragAlign, newVideoLayer } from '../compose/video';
 import { nextBeats } from '../live/beat';
-import { isTypingTarget, liveKeyFor, releasesAll } from '../live/input';
+import { isDiceKey, isTypingTarget, liveKeyFor, releasesAll } from '../live/input';
 import { KEY_HINT, KEY_MAP } from '../live/keys';
 import { isLiveLook, liveLayout } from '../live/looks';
 import { createLiveSession } from '../live/readings';
 import { createSynth } from '../live/synth';
+import { type LookGroupId, lookGroup } from '../looks/groups';
 import { looks } from '../looks/registry';
-import type { Look } from '../looks/types';
 import { exportVideo } from '../render/exportVideo';
 import { createPreview, type Preview } from '../render/preview';
 import { type ExportLength, exportRange } from '../render/range';
@@ -41,8 +41,19 @@ import {
   videoFiles,
   videoUrls,
 } from './clips';
+import { eligibleLooks, rollAll, rollLayout, rollLooks } from './dice';
 import { fitCanvas, type Size } from './fit';
-import { canvasAspect, initialRoots, liveRoots, type Roots, withRoot } from './formatState';
+import {
+  canvasAspect,
+  emptyHistory,
+  type History,
+  initialRoots,
+  liveRoots,
+  popHistory,
+  pushHistory,
+  type Roots,
+  withRoot,
+} from './formatState';
 import { useProject } from './useProject';
 import './App.css';
 
@@ -53,8 +64,6 @@ const IDLE_MS = 2000;
 /** 拖視窗時等這麼久沒再變才重建畫布（毫秒） */
 const RESIZE_SETTLE_MS = 120;
 
-type LookGroupId = 'drums' | 'bass' | 'chords' | 'notes' | 'spectrum' | 'mix';
-
 /** 依樂器分組。頻譜不是單一樂器，是整首混音的頻率能量。 */
 const LOOK_GROUPS: { id: LookGroupId; name: string; note: string }[] = [
   { id: 'drums', name: '鼓', note: '跟著鼓點' },
@@ -64,13 +73,6 @@ const LOOK_GROUPS: { id: LookGroupId; name: string; note: string }[] = [
   { id: 'spectrum', name: '整首頻譜', note: '跟著混音的頻率能量' },
   { id: 'mix', name: '綜合', note: '同時聽多種樂器' },
 ];
-
-/** 主要驅動來源：listens 裡第一個不是 tempo/key 的；聽 4 種以上算綜合。 */
-function lookGroup(lk: Look): LookGroupId {
-  const kinds = lk.listens.filter((k) => k !== 'tempo' && k !== 'key');
-  if (kinds.length >= 4) return 'mix';
-  return (kinds[0] ?? 'chords') as LookGroupId;
-}
 
 const GROUPED_LOOKS = LOOK_GROUPS.map((g) => ({
   ...g,
@@ -114,6 +116,10 @@ const LENGTHS: { id: ExportLength; name: string }[] = [
   { id: 'full', name: '整首' },
 ];
 
+/** 骰子的三種骰法：全部、只換 look、只換拼版 */
+const DICE = { all: rollAll, looks: rollLooks, layout: rollLayout };
+type DiceKind = keyof typeof DICE;
+
 type ExportState =
   | { status: 'idle' }
   | { status: 'running'; percent: number }
@@ -145,6 +151,8 @@ export function App() {
   // 畫面：直式（Reels）或滿版（橫式螢幕牆）。拼版各記各的，輸出跟著畫面走
   const [format, setFormat] = useState<FormatId>('reel');
   const [roots, setRoots] = useState<Roots>(initialRoots);
+  /** 骰子換掉的拼版，給「上一組」用；每種畫面各記各的 */
+  const [history, setHistory] = useState<History>(emptyHistory);
   /** 全螢幕：兩欄和播放列收起來，畫布放到最大（滿版時照螢幕的形狀鋪滿） */
   const [presenting, setPresenting] = useState(false);
   /** 全螢幕時滑鼠一陣子沒動 */
@@ -225,6 +233,36 @@ export function App() {
   const toggleBeatRef = useRef<(() => void) | null>(null);
   const lookGroups = liveMode ? LIVE_GROUPED_LOOKS : GROUPED_LOOKS;
   const lookList = liveMode ? LIVE_LOOK_LIST : LOOK_LIST;
+
+  /** 骰子可以抽的 look：彈奏模式只有彈奏用的；載入歌之後避開這首歌讀不到資料的 */
+  const dicePool = useMemo(
+    () =>
+      eligibleLooks({
+        live: liveMode,
+        readings: state.status === 'ready' ? state.readings : undefined,
+      }),
+    [liveMode, state],
+  );
+  /** 骰一次：換掉的那份記進「上一組」。種子在按下去的這一刻取，骰法本身是純函式 */
+  const roll = useCallback(
+    (kind: DiceKind) => {
+      const seed = Math.floor(Math.random() * 2 ** 32);
+      const next = DICE[kind]({ root, format, pool: dicePool, seed });
+      if (next === root) return;
+      setHistory((h) => pushHistory(h, format, root));
+      setRoot(next);
+      if (kind !== 'looks') setSelectedId('c1');
+    },
+    [root, format, dicePool, setRoot],
+  );
+  const undo = useCallback(() => {
+    const { history: rest, root: prev } = popHistory(history, format);
+    if (!prev) return;
+    setHistory(rest);
+    // 在匯入模式骰的、到彈奏模式才回來：不會動的 look 照樣換掉
+    setRoot(liveMode ? liveLayout(prev) : prev);
+    setSelectedId('c1');
+  }, [history, format, liveMode, setRoot]);
 
   const songTitle = state.status === 'ready' ? state.name : undefined;
   const composition = useMemo<Composition>(
@@ -411,7 +449,8 @@ export function App() {
   const exportRunning = exporting.status === 'running';
   useEffect(() => {
     if (exportRunning) return;
-    const ids = unusedStillIds(clips, [roots.reel, roots.wall]);
+    // 「上一組」裡的拼版也算在用：按回去的時候圖要還在
+    const ids = unusedStillIds(clips, [roots.reel, roots.wall, ...history.reel, ...history.wall]);
     if (ids.length === 0) return;
     for (const id of ids) clips[id]?.still?.close();
     setClips((cs) => {
@@ -419,7 +458,7 @@ export function App() {
       for (const id of ids) delete next[id];
       return next;
     });
-  }, [clips, roots, exportRunning]);
+  }, [clips, roots, history, exportRunning]);
 
   const audioUrl = state.status === 'ready' ? state.audioUrl : null;
   useEffect(() => {
@@ -629,13 +668,25 @@ export function App() {
     };
   }, [presenting, exitPresent]);
 
-  // 鍵盤：空白鍵播放／暫停（彈奏模式是開關節奏），↑↓ 換 look，←→ 跳一小節
+  // 鍵盤：空白鍵播放／暫停（彈奏模式是開關節奏），↑↓ 換 look，←→ 跳一小節，R 骰一組
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       // 只有在打字的欄位才讓開；滑桿、勾選框上照樣能用（拖完質感滑桿焦點會留在上面）
       if (el && isTypingTarget(el.tagName, (el as HTMLInputElement).type)) return;
-      if (e.code === 'Space') {
+      const dice = isDiceKey({
+        code: e.code,
+        repeat: e.repeat,
+        metaKey: e.metaKey,
+        ctrlKey: e.ctrlKey,
+        altKey: e.altKey,
+        target: el?.tagName ?? '',
+        type: (el as HTMLInputElement | null)?.type,
+      });
+      if (dice) {
+        e.preventDefault();
+        roll('all');
+      } else if (e.code === 'Space') {
         e.preventDefault();
         if (e.repeat) return;
         if (liveMode) toggleBeatRef.current?.();
@@ -657,7 +708,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [togglePlay, lookId, setLookId, seek, now, bpm, lookList, liveMode]);
+  }, [togglePlay, lookId, setLookId, seek, now, bpm, lookList, liveMode, roll]);
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: 整頁是拖放區，沒有鍵盤對應的操作
@@ -852,6 +903,41 @@ export function App() {
               </button>
             ))}
           </div>
+          <div className="chips">
+            <button
+              type="button"
+              className="chip"
+              title="換一組拼版，每一格也換 look（R）"
+              onClick={() => roll('all')}
+            >
+              🎲 全部
+            </button>
+            <button
+              type="button"
+              className="chip"
+              title="切法不動，每一格換一個 look"
+              onClick={() => roll('looks')}
+            >
+              🎲 look
+            </button>
+            <button
+              type="button"
+              className="chip"
+              title="換拼版，原本的 look 搬過去"
+              onClick={() => roll('layout')}
+            >
+              🎲 拼版
+            </button>
+            <button
+              type="button"
+              className="chip"
+              title="回到上一次按骰子之前"
+              onClick={undo}
+              disabled={history[format].length === 0}
+            >
+              ↶ 上一組
+            </button>
+          </div>
           <p className="compose-sel">
             選中 <b>{selectedCell.id}</b>・
             {selectedVideo && !selectedVideo.lookOnTop
@@ -1025,13 +1111,13 @@ export function App() {
         {liveMode ? (
           <p className="hint-keys">
             <kbd>空白</kbd> 節奏 <kbd>↑</kbd>
-            <kbd>↓</kbd> 換 look
+            <kbd>↓</kbd> 換 look <kbd>R</kbd> 隨機
           </p>
         ) : (
           <p className="hint-keys">
             <kbd>空白</kbd> 播放 <kbd>↑</kbd>
             <kbd>↓</kbd> 換 look <kbd>←</kbd>
-            <kbd>→</kbd> 跳一小節
+            <kbd>→</kbd> 跳一小節 <kbd>R</kbd> 隨機
           </p>
         )}
       </aside>

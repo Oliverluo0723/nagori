@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { isTypingTarget, type KeyInput, liveKeyFor, releasesAll } from './input';
+import { isDiceKey, isTypingTarget, type KeyInput, liveKeyFor, releasesAll } from './input';
 
 const k = (over: Partial<KeyInput> = {}): KeyInput => ({
   code: 'KeyA',
@@ -56,4 +56,26 @@ test('isTypingTarget：只有真的要打字的欄位算；滑桿、勾選框不
   expect(isTypingTarget('SELECT')).toBe(true);
   expect(isTypingTarget('BUTTON')).toBe(false);
   expect(isTypingTarget('DIV')).toBe(false);
+});
+
+test('R 是骰子鍵（只看 code）', () => {
+  expect(isDiceKey(k({ code: 'KeyR' }))).toBe(true);
+  expect(isDiceKey(k({ code: 'KeyA' }))).toBe(false);
+});
+
+test('Cmd+R、Ctrl+R 是重新整理，骰子不搶；Alt 組合也不處理', () => {
+  expect(isDiceKey(k({ code: 'KeyR', metaKey: true }))).toBe(false);
+  expect(isDiceKey(k({ code: 'KeyR', ctrlKey: true }))).toBe(false);
+  expect(isDiceKey(k({ code: 'KeyR', altKey: true }))).toBe(false);
+});
+
+test('按著 R 不放不連骰', () => {
+  expect(isDiceKey(k({ code: 'KeyR', repeat: true }))).toBe(false);
+});
+
+test('在打字的欄位裡 R 就是打字；滑桿上照樣能骰', () => {
+  expect(isDiceKey(k({ code: 'KeyR', target: 'INPUT' }))).toBe(false);
+  expect(isDiceKey(k({ code: 'KeyR', target: 'INPUT', type: 'number' }))).toBe(false);
+  expect(isDiceKey(k({ code: 'KeyR', target: 'TEXTAREA' }))).toBe(false);
+  expect(isDiceKey(k({ code: 'KeyR', target: 'INPUT', type: 'range' }))).toBe(true);
 });
